@@ -1,22 +1,32 @@
 import { performance } from 'perf_hooks';
 import { Job, Worker } from 'bullmq';
+import { Types } from 'mongoose';
 import { getBullConnectionOptions } from '../config/redis';
-import { Monitor } from '../models/Monitor';
+import { Monitor, MonitorStatus } from '../models/Monitor';
 import { CheckResult } from '../models/CheckResult';
+import { Incident } from '../models/Incident';
 import {
   MONITOR_QUEUE_NAME,
   MonitorJobData,
   unscheduleMonitor,
 } from '../queues/monitorQueue';
 import { assertSafeTargetUrl, UnsafeUrlError } from '../utils/ssrfGuard';
+import { sendAlertEmail } from '../services/alertService';
+
+const BASELINE_WINDOW = 20;
+const MIN_BASELINE_SAMPLES = 5;
+const MIN_ANOMALY_LATENCY_MS = 100;
+const MIN_ANOMALY_DELTA_MS = 50;
 
 export interface CheckExecutionSummary {
   skipped?: boolean;
   monitorId: string;
   isUp?: boolean;
+  isLatencyAnomaly?: boolean;
   statusCode?: number | null;
   latencyMs?: number;
   errorReason?: string | null;
+  incidentEvent?: string | null;
 }
 
 function buildHeaders(rawHeaders: unknown): Record<string, string> {
@@ -37,6 +47,31 @@ function buildHeaders(rawHeaders: unknown): Record<string, string> {
   }
 
   return headers;
+}
+
+function calcDurationSec(startedAt: Date, resolvedAt: Date): number {
+  return Math.max(0, Math.round((resolvedAt.getTime() - startedAt.getTime()) / 1000));
+}
+
+async function computeBaselineLatencyMs(monitorId: Types.ObjectId): Promise<number | null> {
+  const samples = await CheckResult.find(
+    {
+      monitorId,
+      isUp: true,
+      isLatencyAnomaly: false,
+    },
+    { latencyMs: 1 }
+  )
+    .sort({ checkedAt: -1 })
+    .limit(BASELINE_WINDOW)
+    .lean();
+
+  if (samples.length < MIN_BASELINE_SAMPLES) {
+    return null;
+  }
+
+  const sum = samples.reduce((acc, s) => acc + s.latencyMs, 0);
+  return Math.round((sum / samples.length) * 100) / 100;
 }
 
 export async function executeMonitorCheck(
@@ -63,7 +98,6 @@ export async function executeMonitorCheck(
   const startedAt = performance.now();
 
   try {
-    // Re-validate before every request to protect against DNS rebinding / policy changes
     await assertSafeTargetUrl(monitor.url);
 
     const response = await fetch(monitor.url, {
@@ -76,7 +110,6 @@ export async function executeMonitorCheck(
     latencyMs = Math.round((performance.now() - startedAt) * 100) / 100;
     statusCode = response.status;
 
-    // Drain/cancel body to avoid leaking sockets in Node fetch pool
     await response.body?.cancel().catch(() => undefined);
 
     if (response.status === monitor.expectedStatus) {
@@ -101,13 +134,168 @@ export async function executeMonitorCheck(
   }
 
   const checkedAt = new Date();
-  const nextFailures = isUp ? 0 : monitor.consecutiveFailures + 1;
+  let isLatencyAnomaly = false;
+  let baselineLatencyMs: number | null = null;
+  let nextFailures = monitor.consecutiveFailures;
+  let nextLatencySpikes = monitor.consecutiveLatencySpikes;
+  let nextStatus: MonitorStatus = monitor.status;
+  let incidentEvent: string | null = null;
 
-  let nextStatus = monitor.status;
-  if (isUp) {
-    nextStatus = 'UP';
-  } else if (nextFailures >= monitor.failureThreshold) {
-    nextStatus = 'DOWN';
+  if (!isUp) {
+    nextFailures = monitor.consecutiveFailures + 1;
+    nextLatencySpikes = 0;
+
+    if (nextFailures >= monitor.failureThreshold) {
+      nextStatus = 'DOWN';
+
+      const openDown = await Incident.findOne({
+        monitorId: monitor._id,
+        type: 'DOWN',
+        status: 'OPEN',
+      });
+
+      if (!openDown) {
+        await Incident.create({
+          monitorId: monitor._id,
+          type: 'DOWN',
+          status: 'OPEN',
+          startedAt: checkedAt,
+          failureCount: nextFailures,
+          lastError: errorReason,
+          lastLatencyMs: latencyMs,
+          lastAlertSentAt: checkedAt,
+        });
+
+        incidentEvent = 'OPENED_DOWN';
+        await sendAlertEmail({
+          event: 'DOWN',
+          monitorName: monitor.name,
+          monitorUrl: monitor.url,
+          statusCode,
+          latencyMs,
+          errorReason,
+          timestamp: checkedAt,
+        });
+      } else {
+        openDown.failureCount = nextFailures;
+        openDown.lastError = errorReason;
+        openDown.lastLatencyMs = latencyMs;
+        await openDown.save();
+      }
+    }
+  } else {
+    nextFailures = 0;
+
+    // Resolve any OPEN DOWN incident
+    const openDown = await Incident.findOne({
+      monitorId: monitor._id,
+      type: 'DOWN',
+      status: 'OPEN',
+    });
+
+    if (openDown) {
+      const durationSec = calcDurationSec(openDown.startedAt, checkedAt);
+      openDown.status = 'RESOLVED';
+      openDown.resolvedAt = checkedAt;
+      openDown.durationSec = durationSec;
+      openDown.lastAlertSentAt = checkedAt;
+      await openDown.save();
+
+      incidentEvent = 'RESOLVED_DOWN';
+      await sendAlertEmail({
+        event: 'RECOVERED_DOWN',
+        monitorName: monitor.name,
+        monitorUrl: monitor.url,
+        statusCode,
+        latencyMs,
+        durationSec,
+        timestamp: checkedAt,
+      });
+    }
+
+    // Check latency anomaly against historical healthy baseline
+    baselineLatencyMs = await computeBaselineLatencyMs(monitor._id);
+    if (baselineLatencyMs !== null) {
+      const thresholdMs = Math.max(
+        baselineLatencyMs * monitor.latencyMultiplier,
+        MIN_ANOMALY_LATENCY_MS
+      );
+      if (latencyMs >= thresholdMs && latencyMs - baselineLatencyMs >= MIN_ANOMALY_DELTA_MS) {
+        isLatencyAnomaly = true;
+      }
+    }
+
+    const openLatency = await Incident.findOne({
+      monitorId: monitor._id,
+      type: 'HIGH_LATENCY',
+      status: 'OPEN',
+    });
+
+    if (isLatencyAnomaly) {
+      nextLatencySpikes = monitor.consecutiveLatencySpikes + 1;
+
+      if (nextLatencySpikes >= monitor.failureThreshold) {
+        nextStatus = 'DEGRADED';
+
+        if (!openLatency) {
+          await Incident.create({
+            monitorId: monitor._id,
+            type: 'HIGH_LATENCY',
+            status: 'OPEN',
+            startedAt: checkedAt,
+            failureCount: nextLatencySpikes,
+            lastLatencyMs: latencyMs,
+            baselineLatencyMs,
+            lastError: `Latency ${latencyMs}ms exceeded baseline ${baselineLatencyMs}ms`,
+            lastAlertSentAt: checkedAt,
+          });
+
+          incidentEvent = 'OPENED_HIGH_LATENCY';
+          await sendAlertEmail({
+            event: 'HIGH_LATENCY',
+            monitorName: monitor.name,
+            monitorUrl: monitor.url,
+            statusCode,
+            latencyMs,
+            baselineLatencyMs,
+            timestamp: checkedAt,
+          });
+        } else {
+          openLatency.failureCount = nextLatencySpikes;
+          openLatency.lastLatencyMs = latencyMs;
+          openLatency.baselineLatencyMs = baselineLatencyMs;
+          openLatency.lastError = `Latency ${latencyMs}ms exceeded baseline ${baselineLatencyMs}ms`;
+          await openLatency.save();
+        }
+      } else {
+        nextStatus = openLatency ? 'DEGRADED' : 'UP';
+      }
+    } else {
+      nextLatencySpikes = 0;
+      nextStatus = 'UP';
+
+      if (openLatency) {
+        const durationSec = calcDurationSec(openLatency.startedAt, checkedAt);
+        openLatency.status = 'RESOLVED';
+        openLatency.resolvedAt = checkedAt;
+        openLatency.durationSec = durationSec;
+        openLatency.lastLatencyMs = latencyMs;
+        openLatency.lastAlertSentAt = checkedAt;
+        await openLatency.save();
+
+        incidentEvent = 'RESOLVED_HIGH_LATENCY';
+        await sendAlertEmail({
+          event: 'RECOVERED_LATENCY',
+          monitorName: monitor.name,
+          monitorUrl: monitor.url,
+          statusCode,
+          latencyMs,
+          baselineLatencyMs,
+          durationSec,
+          timestamp: checkedAt,
+        });
+      }
+    }
   }
 
   await CheckResult.create({
@@ -115,7 +303,7 @@ export async function executeMonitorCheck(
     statusCode,
     latencyMs,
     isUp,
-    isLatencyAnomaly: false,
+    isLatencyAnomaly,
     errorReason,
     checkedAt,
   });
@@ -124,6 +312,7 @@ export async function executeMonitorCheck(
     $set: {
       status: nextStatus,
       consecutiveFailures: nextFailures,
+      consecutiveLatencySpikes: nextLatencySpikes,
       lastCheckedAt: checkedAt,
       lastLatencyMs: latencyMs,
       lastStatusCode: statusCode,
@@ -134,9 +323,11 @@ export async function executeMonitorCheck(
   return {
     monitorId,
     isUp,
+    isLatencyAnomaly,
     statusCode,
     latencyMs,
     errorReason,
+    incidentEvent,
   };
 }
 
@@ -156,9 +347,14 @@ export function createMonitorWorker(): Worker<MonitorJobData, CheckExecutionSumm
     if (result.skipped) {
       return;
     }
-    const label = result.isUp ? 'UP' : 'FAIL';
+    const label = !result.isUp
+      ? 'FAIL'
+      : result.isLatencyAnomaly
+        ? 'SLOW'
+        : 'UP';
+    const incTag = result.incidentEvent ? ` incident=${result.incidentEvent}` : '';
     console.log(
-      `[Worker] ${label} monitor=${result.monitorId} status=${result.statusCode ?? 'ERR'} latency=${result.latencyMs}ms trigger=${job.data.trigger ?? 'scheduled'}`
+      `[Worker] ${label} monitor=${result.monitorId} status=${result.statusCode ?? 'ERR'} latency=${result.latencyMs}ms trigger=${job.data.trigger ?? 'scheduled'}${incTag}`
     );
   });
 

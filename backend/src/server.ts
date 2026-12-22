@@ -6,6 +6,7 @@ import { connectMongo, disconnectMongo, getMongoStatus } from './config/db';
 import { disconnectRedis, redis } from './config/redis';
 import { closeMonitorQueue, syncMonitorSchedulers } from './queues/monitorQueue';
 import { monitorRouter } from './routes/monitors.routes';
+import { incidentRouter } from './routes/incidents.routes';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 
 const app = express();
@@ -35,6 +36,7 @@ app.get('/api/health', async (_req, res) => {
 });
 
 app.use('/api/monitors', monitorRouter);
+app.use('/api/incidents', incidentRouter);
 
 app.use(notFoundHandler);
 app.use(errorHandler);

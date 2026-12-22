@@ -31,7 +31,6 @@ monitorRouter.post('/', async (req: Request, res: Response) => {
 
   if (monitor.isActive) {
     await scheduleMonitor(id, monitor.intervalSec);
-    await triggerImmediateCheck(id);
   }
 
   res.status(201).json(monitor);
@@ -76,6 +75,28 @@ monitorRouter.get('/:id/checks', async (req: Request, res: Response) => {
     .lean();
 
   res.status(200).json(checks);
+});
+
+monitorRouter.post('/:id/check', async (req: Request, res: Response) => {
+  const id = getParamId(req);
+  if (!Types.ObjectId.isValid(id)) {
+    res.status(400).json({ error: 'Invalid monitor ID' });
+    return;
+  }
+
+  const monitor = await Monitor.findById(id, { _id: 1, isActive: 1 }).lean();
+  if (!monitor) {
+    res.status(404).json({ error: 'Monitor not found' });
+    return;
+  }
+
+  if (!monitor.isActive) {
+    res.status(409).json({ error: 'Cannot run manual check on a paused monitor' });
+    return;
+  }
+
+  await triggerImmediateCheck(id);
+  res.status(202).json({ queued: true, monitorId: id });
 });
 
 monitorRouter.patch('/:id', async (req: Request, res: Response) => {
@@ -128,7 +149,6 @@ monitorRouter.patch('/:id/toggle', async (req: Request, res: Response) => {
 
   if (existing.isActive) {
     await scheduleMonitor(id, existing.intervalSec);
-    await triggerImmediateCheck(id);
   } else {
     await unscheduleMonitor(id);
   }
