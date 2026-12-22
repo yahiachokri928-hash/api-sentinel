@@ -1,6 +1,7 @@
 import { connectMongo, disconnectMongo } from './config/db';
 import { disconnectRedis } from './config/redis';
 import { closeMonitorQueue } from './queues/monitorQueue';
+import { closeRealtimePublisher } from './realtime/pubsub';
 import { createMonitorWorker } from './workers/monitorWorker';
 
 async function bootstrap(): Promise<void> {
@@ -13,7 +14,12 @@ async function bootstrap(): Promise<void> {
     console.log(`[Worker] Received ${signal}, shutting down...`);
     try {
       await worker.close();
-      await Promise.allSettled([closeMonitorQueue(), disconnectMongo(), disconnectRedis()]);
+      await Promise.allSettled([
+        closeMonitorQueue(),
+        closeRealtimePublisher(),
+        disconnectMongo(),
+        disconnectRedis(),
+      ]);
       process.exit(0);
     } catch (err) {
       console.error('[Worker] Shutdown error:', err);

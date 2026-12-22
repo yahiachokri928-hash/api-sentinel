@@ -12,6 +12,7 @@ import {
 } from '../queues/monitorQueue';
 import { assertSafeTargetUrl, UnsafeUrlError } from '../utils/ssrfGuard';
 import { sendAlertEmail } from '../services/alertService';
+import { publishRealtimeEvent } from '../realtime/pubsub';
 
 const BASELINE_WINDOW = 20;
 const MIN_BASELINE_SAMPLES = 5;
@@ -155,7 +156,7 @@ export async function executeMonitorCheck(
       });
 
       if (!openDown) {
-        await Incident.create({
+        const created = await Incident.create({
           monitorId: monitor._id,
           type: 'DOWN',
           status: 'OPEN',
@@ -176,6 +177,22 @@ export async function executeMonitorCheck(
           errorReason,
           timestamp: checkedAt,
         });
+
+        await publishRealtimeEvent({
+          event: 'incident:updated',
+          payload: {
+            action: 'OPENED',
+            type: 'DOWN',
+            monitorId: monitor._id.toString(),
+            monitorName: monitor.name,
+            incidentId: created._id.toString(),
+            durationSec: null,
+            lastError: errorReason,
+            lastLatencyMs: latencyMs,
+            baselineLatencyMs: null,
+            timestamp: checkedAt.toISOString(),
+          },
+        });
       } else {
         openDown.failureCount = nextFailures;
         openDown.lastError = errorReason;
@@ -186,7 +203,6 @@ export async function executeMonitorCheck(
   } else {
     nextFailures = 0;
 
-    // Resolve any OPEN DOWN incident
     const openDown = await Incident.findOne({
       monitorId: monitor._id,
       type: 'DOWN',
@@ -211,9 +227,24 @@ export async function executeMonitorCheck(
         durationSec,
         timestamp: checkedAt,
       });
+
+      await publishRealtimeEvent({
+        event: 'incident:updated',
+        payload: {
+          action: 'RESOLVED',
+          type: 'DOWN',
+          monitorId: monitor._id.toString(),
+          monitorName: monitor.name,
+          incidentId: openDown._id.toString(),
+          durationSec,
+          lastError: openDown.lastError,
+          lastLatencyMs: latencyMs,
+          baselineLatencyMs: null,
+          timestamp: checkedAt.toISOString(),
+        },
+      });
     }
 
-    // Check latency anomaly against historical healthy baseline
     baselineLatencyMs = await computeBaselineLatencyMs(monitor._id);
     if (baselineLatencyMs !== null) {
       const thresholdMs = Math.max(
@@ -238,7 +269,8 @@ export async function executeMonitorCheck(
         nextStatus = 'DEGRADED';
 
         if (!openLatency) {
-          await Incident.create({
+          const message = `Latency ${latencyMs}ms exceeded baseline ${baselineLatencyMs}ms`;
+          const created = await Incident.create({
             monitorId: monitor._id,
             type: 'HIGH_LATENCY',
             status: 'OPEN',
@@ -246,7 +278,7 @@ export async function executeMonitorCheck(
             failureCount: nextLatencySpikes,
             lastLatencyMs: latencyMs,
             baselineLatencyMs,
-            lastError: `Latency ${latencyMs}ms exceeded baseline ${baselineLatencyMs}ms`,
+            lastError: message,
             lastAlertSentAt: checkedAt,
           });
 
@@ -259,6 +291,22 @@ export async function executeMonitorCheck(
             latencyMs,
             baselineLatencyMs,
             timestamp: checkedAt,
+          });
+
+          await publishRealtimeEvent({
+            event: 'incident:updated',
+            payload: {
+              action: 'OPENED',
+              type: 'HIGH_LATENCY',
+              monitorId: monitor._id.toString(),
+              monitorName: monitor.name,
+              incidentId: created._id.toString(),
+              durationSec: null,
+              lastError: message,
+              lastLatencyMs: latencyMs,
+              baselineLatencyMs,
+              timestamp: checkedAt.toISOString(),
+            },
           });
         } else {
           openLatency.failureCount = nextLatencySpikes;
@@ -294,6 +342,22 @@ export async function executeMonitorCheck(
           durationSec,
           timestamp: checkedAt,
         });
+
+        await publishRealtimeEvent({
+          event: 'incident:updated',
+          payload: {
+            action: 'RESOLVED',
+            type: 'HIGH_LATENCY',
+            monitorId: monitor._id.toString(),
+            monitorName: monitor.name,
+            incidentId: openLatency._id.toString(),
+            durationSec,
+            lastError: openLatency.lastError,
+            lastLatencyMs: latencyMs,
+            baselineLatencyMs,
+            timestamp: checkedAt.toISOString(),
+          },
+        });
       }
     }
   }
@@ -317,6 +381,21 @@ export async function executeMonitorCheck(
       lastLatencyMs: latencyMs,
       lastStatusCode: statusCode,
       lastError: errorReason,
+    },
+  });
+
+  await publishRealtimeEvent({
+    event: 'check:completed',
+    payload: {
+      monitorId: monitor._id.toString(),
+      monitorName: monitor.name,
+      status: nextStatus,
+      isUp,
+      isLatencyAnomaly,
+      statusCode,
+      latencyMs,
+      errorReason,
+      checkedAt: checkedAt.toISOString(),
     },
   });
 

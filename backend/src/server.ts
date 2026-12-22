@@ -8,6 +8,16 @@ import { closeMonitorQueue, syncMonitorSchedulers } from './queues/monitorQueue'
 import { monitorRouter } from './routes/monitors.routes';
 import { incidentRouter } from './routes/incidents.routes';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
+import {
+  closeRealtimePublisher,
+  closeRealtimeSubscriber,
+  startRealtimeSubscriber,
+} from './realtime/pubsub';
+import {
+  broadcastRealtimeEvent,
+  closeSocketServer,
+  initSocketServer,
+} from './realtime/socket';
 
 const app = express();
 
@@ -42,11 +52,15 @@ app.use(notFoundHandler);
 app.use(errorHandler);
 
 const server = http.createServer(app);
+initSocketServer(server);
 
 async function bootstrap(): Promise<void> {
   await connectMongo();
   await redis.ping();
   await syncMonitorSchedulers();
+  await startRealtimeSubscriber((message) => {
+    broadcastRealtimeEvent(message);
+  });
 
   server.listen(env.PORT, () => {
     console.log(`[API] Listening on http://127.0.0.1:${env.PORT}`);
@@ -55,19 +69,20 @@ async function bootstrap(): Promise<void> {
 
 async function shutdown(signal: string): Promise<void> {
   console.log(`[API] Received ${signal}, shutting down...`);
-  server.close(async () => {
-    try {
-      await Promise.allSettled([
-        closeMonitorQueue(),
-        disconnectMongo(),
-        disconnectRedis(),
-      ]);
-      process.exit(0);
-    } catch (err) {
-      console.error('[API] Shutdown error:', err);
-      process.exit(1);
-    }
-  });
+  try {
+    await closeSocketServer();
+    await Promise.allSettled([
+      closeRealtimeSubscriber(),
+      closeRealtimePublisher(),
+      closeMonitorQueue(),
+      disconnectMongo(),
+      disconnectRedis(),
+    ]);
+    process.exit(0);
+  } catch (err) {
+    console.error('[API] Shutdown error:', err);
+    process.exit(1);
+  }
 }
 
 process.on('SIGINT', () => void shutdown('SIGINT'));
