@@ -4,7 +4,10 @@
     <p class="page-subtitle">Live outage log, latency anomalies, and recovery timelines</p>
   </div>
   <div class="header-actions">
-    <button class="btn" type="button" (click)="loadIncidents()">Refresh</button>
+    <button class="btn" type="button" (click)="loadIncidents()">
+      <lucide-icon [img]="refreshIcon" [size]="14" [strokeWidth]="1.75"></lucide-icon>
+      <span>Refresh</span>
+    </button>
   </div>
 </header>
 
@@ -18,12 +21,12 @@
   </div>
   <div class="kpi-card">
     <div class="kpi-label">DOWN Events</div>
-    <div class="kpi-value down">{{ downCount() }}</div>
+    <div class="kpi-value" [class.down]="downCount() > 0">{{ downCount() }}</div>
     <div class="kpi-hint">HTTP errors or timeouts</div>
   </div>
   <div class="kpi-card">
     <div class="kpi-label">HIGH_LATENCY Events</div>
-    <div class="kpi-value degraded">{{ latencyCount() }}</div>
+    <div class="kpi-value" [class.degraded]="latencyCount() > 0">{{ latencyCount() }}</div>
     <div class="kpi-hint">Exceeded dynamic baseline</div>
   </div>
 </section>
@@ -36,19 +39,58 @@
   <div class="panel-header">
     <h2 class="panel-title">Incident History</h2>
     <div class="filter-row">
-      <div class="field">
-        <select name="statusFilter" [(ngModel)]="statusFilter" (ngModelChange)="loadIncidents()">
-          <option value="">All Statuses</option>
-          <option value="OPEN">OPEN</option>
-          <option value="RESOLVED">RESOLVED</option>
-        </select>
+      <div class="segmented" role="group" aria-label="Filter incidents by status">
+        <button
+          type="button"
+          class="seg-btn"
+          [class.active]="statusFilter === ''"
+          (click)="setStatusFilter('')"
+        >
+          All
+        </button>
+        <button
+          type="button"
+          class="seg-btn"
+          [class.active]="statusFilter === 'OPEN'"
+          (click)="setStatusFilter('OPEN')"
+        >
+          OPEN
+        </button>
+        <button
+          type="button"
+          class="seg-btn"
+          [class.active]="statusFilter === 'RESOLVED'"
+          (click)="setStatusFilter('RESOLVED')"
+        >
+          RESOLVED
+        </button>
       </div>
-      <div class="field">
-        <select name="typeFilter" [(ngModel)]="typeFilter" (ngModelChange)="loadIncidents()">
-          <option value="">All Types</option>
-          <option value="DOWN">DOWN</option>
-          <option value="HIGH_LATENCY">HIGH_LATENCY</option>
-        </select>
+
+      <div class="segmented" role="group" aria-label="Filter incidents by type">
+        <button
+          type="button"
+          class="seg-btn"
+          [class.active]="typeFilter === ''"
+          (click)="setTypeFilter('')"
+        >
+          All
+        </button>
+        <button
+          type="button"
+          class="seg-btn"
+          [class.active]="typeFilter === 'DOWN'"
+          (click)="setTypeFilter('DOWN')"
+        >
+          DOWN
+        </button>
+        <button
+          type="button"
+          class="seg-btn"
+          [class.active]="typeFilter === 'HIGH_LATENCY'"
+          (click)="setTypeFilter('HIGH_LATENCY')"
+        >
+          HIGH_LATENCY
+        </button>
       </div>
     </div>
   </div>
@@ -75,18 +117,29 @@
           @for (inc of incidents(); track inc._id) {
             <tr>
               <td>
-                <span class="badge" [class.badge-down]="inc.type === 'DOWN'" [class.badge-degraded]="inc.type === 'HIGH_LATENCY'">
+                <span
+                  class="badge"
+                  [class.badge-down]="inc.type === 'DOWN'"
+                  [class.badge-degraded]="inc.type === 'HIGH_LATENCY'"
+                >
                   {{ inc.type }}
                 </span>
               </td>
               <td>
-                <span class="badge" [class.badge-down]="inc.status === 'OPEN'" [class.badge-up]="inc.status === 'RESOLVED'">
+                <span
+                  class="badge"
+                  [class.badge-down]="inc.status === 'OPEN'"
+                  [class.badge-up]="inc.status === 'RESOLVED'"
+                >
+                  <span class="badge-dot"></span>
                   {{ inc.status }}
                 </span>
               </td>
               <td>
                 @if (monitorLink(inc); as mid) {
-                  <a class="monitor-name monitor-link" [routerLink]="['/monitors', mid]">{{ monitorName(inc) }}</a>
+                  <a class="monitor-name monitor-link" [routerLink]="['/monitors', mid]">
+                    {{ monitorName(inc) }}
+                  </a>
                 } @else {
                   <span style="color: var(--text-dim);">{{ monitorName(inc) }}</span>
                 }

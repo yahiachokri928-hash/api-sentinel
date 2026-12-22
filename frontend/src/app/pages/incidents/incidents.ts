@@ -1,8 +1,8 @@
 import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { LucideAngularModule, RefreshCw } from 'lucide-angular';
 import { ApiService } from '../../services/api.service';
 import { RealtimeService } from '../../services/realtime.service';
 import { Incident, IncidentStatus, IncidentType } from '../../models/api.models';
@@ -10,13 +10,15 @@ import { extractHttpError } from '../../utils/http-error';
 
 @Component({
   selector: 'app-incidents',
-  imports: [DatePipe, FormsModule, RouterLink],
+  imports: [DatePipe, RouterLink, LucideAngularModule],
   templateUrl: './incidents.html',
 })
 export class IncidentsComponent implements OnInit {
   private readonly api = inject(ApiService);
   private readonly realtime = inject(RealtimeService);
   private readonly destroyRef = inject(DestroyRef);
+
+  readonly refreshIcon = RefreshCw;
 
   readonly incidents = signal<Incident[]>([]);
   readonly loading = signal(true);
@@ -45,6 +47,16 @@ export class IncidentsComponent implements OnInit {
       .subscribe(() => {
         this.loadIncidents();
       });
+  }
+
+  setStatusFilter(status: IncidentStatus | ''): void {
+    this.statusFilter = status;
+    this.loadIncidents();
+  }
+
+  setTypeFilter(type: IncidentType | ''): void {
+    this.typeFilter = type;
+    this.loadIncidents();
   }
 
   loadIncidents(): void {

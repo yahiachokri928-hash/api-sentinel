@@ -1,8 +1,9 @@
 import { Router, Request, Response } from 'express';
-import { Types } from 'mongoose';
-import { Monitor } from '../models/Monitor';
-import { CheckResult } from '../models/CheckResult';
-import { Incident } from '../models/Incident';
+import {
+  checkResultStore,
+  isValidId,
+  monitorStore,
+} from '../config/memoryStore';
 import {
   createMonitorSchema,
   toggleMonitorSchema,
@@ -26,29 +27,29 @@ monitorRouter.post('/', async (req: Request, res: Response) => {
   const data = createMonitorSchema.parse(req.body);
   await assertSafeTargetUrl(data.url);
 
-  const monitor = await Monitor.create(data);
-  const id = monitor._id.toString();
+  const monitor = monitorStore.create(data);
 
   if (monitor.isActive) {
-    await scheduleMonitor(id, monitor.intervalSec);
+    await scheduleMonitor(monitor._id, monitor.intervalSec);
+    await triggerImmediateCheck(monitor._id);
   }
 
   res.status(201).json(monitor);
 });
 
 monitorRouter.get('/', async (_req: Request, res: Response) => {
-  const monitors = await Monitor.find().sort({ createdAt: -1 }).lean();
+  const monitors = monitorStore.findAll();
   res.status(200).json(monitors);
 });
 
 monitorRouter.get('/:id', async (req: Request, res: Response) => {
   const id = getParamId(req);
-  if (!Types.ObjectId.isValid(id)) {
+  if (!isValidId(id)) {
     res.status(400).json({ error: 'Invalid monitor ID' });
     return;
   }
 
-  const monitor = await Monitor.findById(id).lean();
+  const monitor = monitorStore.findById(id);
   if (!monitor) {
     res.status(404).json({ error: 'Monitor not found' });
     return;
@@ -59,7 +60,7 @@ monitorRouter.get('/:id', async (req: Request, res: Response) => {
 
 monitorRouter.get('/:id/checks', async (req: Request, res: Response) => {
   const id = getParamId(req);
-  if (!Types.ObjectId.isValid(id)) {
+  if (!isValidId(id)) {
     res.status(400).json({ error: 'Invalid monitor ID' });
     return;
   }
@@ -69,22 +70,18 @@ monitorRouter.get('/:id/checks', async (req: Request, res: Response) => {
     ? Math.min(Math.max(Math.round(rawLimit), 1), 200)
     : 20;
 
-  const checks = await CheckResult.find({ monitorId: id })
-    .sort({ checkedAt: -1 })
-    .limit(limit)
-    .lean();
-
+  const checks = checkResultStore.findByMonitor(id, limit);
   res.status(200).json(checks);
 });
 
 monitorRouter.post('/:id/check', async (req: Request, res: Response) => {
   const id = getParamId(req);
-  if (!Types.ObjectId.isValid(id)) {
+  if (!isValidId(id)) {
     res.status(400).json({ error: 'Invalid monitor ID' });
     return;
   }
 
-  const monitor = await Monitor.findById(id, { _id: 1, isActive: 1 }).lean();
+  const monitor = monitorStore.findById(id);
   if (!monitor) {
     res.status(404).json({ error: 'Monitor not found' });
     return;
@@ -101,7 +98,7 @@ monitorRouter.post('/:id/check', async (req: Request, res: Response) => {
 
 monitorRouter.patch('/:id', async (req: Request, res: Response) => {
   const id = getParamId(req);
-  if (!Types.ObjectId.isValid(id)) {
+  if (!isValidId(id)) {
     res.status(400).json({ error: 'Invalid monitor ID' });
     return;
   }
@@ -111,11 +108,7 @@ monitorRouter.patch('/:id', async (req: Request, res: Response) => {
     await assertSafeTargetUrl(data.url);
   }
 
-  const monitor = await Monitor.findByIdAndUpdate(id, data, {
-    returnDocument: 'after',
-    runValidators: true,
-  }).lean();
-
+  const monitor = monitorStore.update(id, data);
   if (!monitor) {
     res.status(404).json({ error: 'Monitor not found' });
     return;
@@ -132,48 +125,43 @@ monitorRouter.patch('/:id', async (req: Request, res: Response) => {
 
 monitorRouter.patch('/:id/toggle', async (req: Request, res: Response) => {
   const id = getParamId(req);
-  if (!Types.ObjectId.isValid(id)) {
+  if (!isValidId(id)) {
     res.status(400).json({ error: 'Invalid monitor ID' });
     return;
   }
 
   const body = toggleMonitorSchema.parse(req.body ?? {});
-  const existing = await Monitor.findById(id);
+  const existing = monitorStore.findById(id);
   if (!existing) {
     res.status(404).json({ error: 'Monitor not found' });
     return;
   }
 
-  existing.isActive = typeof body.isActive === 'boolean' ? body.isActive : !existing.isActive;
-  await existing.save();
+  const nextActive = typeof body.isActive === 'boolean' ? body.isActive : !existing.isActive;
+  const updated = monitorStore.update(id, { isActive: nextActive })!;
 
-  if (existing.isActive) {
-    await scheduleMonitor(id, existing.intervalSec);
+  if (updated.isActive) {
+    await scheduleMonitor(id, updated.intervalSec);
   } else {
     await unscheduleMonitor(id);
   }
 
-  res.status(200).json(existing);
+  res.status(200).json(updated);
 });
 
 monitorRouter.delete('/:id', async (req: Request, res: Response) => {
   const id = getParamId(req);
-  if (!Types.ObjectId.isValid(id)) {
+  if (!isValidId(id)) {
     res.status(400).json({ error: 'Invalid monitor ID' });
     return;
   }
 
-  const deleted = await Monitor.findByIdAndDelete(id).lean();
+  const deleted = monitorStore.delete(id);
   if (!deleted) {
     res.status(404).json({ error: 'Monitor not found' });
     return;
   }
 
   await unscheduleMonitor(id);
-  await Promise.all([
-    CheckResult.deleteMany({ monitorId: id }),
-    Incident.deleteMany({ monitorId: id }),
-  ]);
-
   res.status(200).json({ deleted: true, id });
 });

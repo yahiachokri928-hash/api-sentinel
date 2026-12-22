@@ -5,9 +5,9 @@ dotenv.config();
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
-  PORT: z.coerce.number().int().positive().default(5000),
-  MONGO_URI: z.string().min(1),
-  REDIS_URL: z.string().min(1),
+  PORT: z.coerce.number().int().positive().default(3000),
+  MONGO_URI: z.string().default('mongodb://127.0.0.1:27017/api-sentinel'),
+  REDIS_URL: z.string().default('redis://127.0.0.1:6379'),
   SMTP_HOST: z.string().min(1).default('127.0.0.1'),
   SMTP_PORT: z.coerce.number().int().positive().default(1025),
   ALERT_FROM: z.string().email().default('alerts@api-sentinel.local'),

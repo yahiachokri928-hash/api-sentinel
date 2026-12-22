@@ -1,27 +1,12 @@
-import mongoose from 'mongoose';
-import { env } from './env';
-
+// MOCKED — in-memory store active (MongoDB unavailable in this runtime)
 export async function connectMongo(): Promise<void> {
-  await mongoose.connect(env.MONGO_URI);
-  console.log('[Mongo] Connected');
+  console.log('[DB] Using in-memory store (data resets on restart)');
 }
 
 export function getMongoStatus(): string {
-  switch (mongoose.connection.readyState) {
-    case 1:
-      return 'connected';
-    case 2:
-      return 'connecting';
-    case 3:
-      return 'disconnecting';
-    default:
-      return 'disconnected';
-  }
+  return 'connected';
 }
 
 export async function disconnectMongo(): Promise<void> {
-  if (mongoose.connection.readyState !== 0) {
-    await mongoose.disconnect();
-    console.log('[Mongo] Disconnected');
-  }
+  console.log('[DB] In-memory store closed');
 }

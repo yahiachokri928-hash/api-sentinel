@@ -1,7 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { Types } from 'mongoose';
-import { LoadTestRun } from '../models/LoadTestRun';
-import { Monitor } from '../models/Monitor';
+import { isValidId, loadTestStore, monitorStore } from '../config/memoryStore';
 import { createLoadTestSchema } from '../validators/loadTest.validator';
 import { assertSafeTargetUrl } from '../utils/ssrfGuard';
 import {
@@ -20,16 +18,16 @@ function getParamId(req: Request): string {
 loadTestRouter.post('/', async (req: Request, res: Response) => {
   const data = createLoadTestSchema.parse(req.body);
 
-  let resolvedMonitorId: Types.ObjectId | null = null;
+  let resolvedMonitorId: string | null = null;
   let targetUrl = data.targetUrl ?? '';
 
   if (data.monitorId) {
-    if (!Types.ObjectId.isValid(data.monitorId)) {
+    if (!isValidId(data.monitorId)) {
       res.status(400).json({ error: 'Invalid monitorId' });
       return;
     }
 
-    const monitor = await Monitor.findById(data.monitorId, { _id: 1, url: 1 }).lean();
+    const monitor = monitorStore.findById(data.monitorId);
     if (!monitor) {
       res.status(404).json({ error: 'Monitor not found' });
       return;
@@ -50,7 +48,7 @@ loadTestRouter.post('/', async (req: Request, res: Response) => {
     return;
   }
 
-  const run = await LoadTestRun.create({
+  const run = loadTestStore.create({
     monitorId: resolvedMonitorId,
     targetUrl,
     vus: data.vus,
@@ -59,19 +57,19 @@ loadTestRouter.post('/', async (req: Request, res: Response) => {
     startedAt: new Date(),
   });
 
-  startK6Run(run._id.toString(), targetUrl, data.vus, data.durationSec);
+  startK6Run(run._id, targetUrl, data.vus, data.durationSec);
   res.status(202).json(run);
 });
 
 loadTestRouter.get('/', async (req: Request, res: Response) => {
-  const filter: { monitorId?: Types.ObjectId } = {};
+  const filter: { monitorId?: string } = {};
 
   if (typeof req.query.monitorId === 'string' && req.query.monitorId.trim() !== '') {
-    if (!Types.ObjectId.isValid(req.query.monitorId)) {
+    if (!isValidId(req.query.monitorId)) {
       res.status(400).json({ error: 'Invalid monitorId filter' });
       return;
     }
-    filter.monitorId = new Types.ObjectId(req.query.monitorId);
+    filter.monitorId = req.query.monitorId;
   }
 
   const rawLimit = Number(req.query.limit);
@@ -79,26 +77,18 @@ loadTestRouter.get('/', async (req: Request, res: Response) => {
     ? Math.min(Math.max(Math.round(rawLimit), 1), 100)
     : 30;
 
-  const runs = await LoadTestRun.find(filter)
-    .populate('monitorId', 'name url status')
-    .sort({ startedAt: -1 })
-    .limit(limit)
-    .lean();
-
+  const runs = loadTestStore.find(filter, limit);
   res.status(200).json(runs);
 });
 
 loadTestRouter.get('/:id', async (req: Request, res: Response) => {
   const id = getParamId(req);
-  if (!Types.ObjectId.isValid(id)) {
+  if (!isValidId(id)) {
     res.status(400).json({ error: 'Invalid load test ID' });
     return;
   }
 
-  const run = await LoadTestRun.findById(id)
-    .populate('monitorId', 'name url status')
-    .lean();
-
+  const run = loadTestStore.findByIdPopulated(id);
   if (!run) {
     res.status(404).json({ error: 'Load test run not found' });
     return;
@@ -109,12 +99,12 @@ loadTestRouter.get('/:id', async (req: Request, res: Response) => {
 
 loadTestRouter.delete('/:id', async (req: Request, res: Response) => {
   const id = getParamId(req);
-  if (!Types.ObjectId.isValid(id)) {
+  if (!isValidId(id)) {
     res.status(400).json({ error: 'Invalid load test ID' });
     return;
   }
 
-  const existing = await LoadTestRun.findById(id);
+  const existing = loadTestStore.findById(id);
   if (!existing) {
     res.status(404).json({ error: 'Load test run not found' });
     return;
@@ -125,6 +115,6 @@ loadTestRouter.delete('/:id', async (req: Request, res: Response) => {
     return;
   }
 
-  await existing.deleteOne();
+  loadTestStore.delete(id);
   res.status(200).json({ deleted: true, id });
 });

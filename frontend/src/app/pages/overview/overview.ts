@@ -1,13 +1,42 @@
-import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
+import {
+  Component,
+  DestroyRef,
+  HostListener,
+  OnInit,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { forkJoin } from 'rxjs';
+import { catchError, forkJoin, of } from 'rxjs';
+import {
+  CheckCircle2,
+  LucideAngularModule,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-angular';
 import { ApiService } from '../../services/api.service';
 import { RealtimeService } from '../../services/realtime.service';
-import { HttpMethod, Monitor } from '../../models/api.models';
+import { CheckResult, HttpMethod, Monitor } from '../../models/api.models';
+
+export type MonitorFilterMode = 'ALL' | 'ACTIVE' | 'PAUSED';
+
+export interface UptimeTick {
+  key: string;
+  state: 'empty' | 'up' | 'slow' | 'down';
+  title: string;
+}
+
+const TICK_COUNT = 20;
 
 function extractError(err: unknown, fallback: string): string {
   if (err instanceof HttpErrorResponse) {
@@ -24,9 +53,37 @@ function extractError(err: unknown, fallback: string): string {
   return fallback;
 }
 
+function buildTicks(checksDesc: CheckResult[]): UptimeTick[] {
+  const recent = checksDesc.slice(0, TICK_COUNT).reverse();
+  const emptyCount = Math.max(0, TICK_COUNT - recent.length);
+  const ticks: UptimeTick[] = [];
+
+  for (let i = 0; i < emptyCount; i += 1) {
+    ticks.push({ key: `empty-${i}`, state: 'empty', title: 'No data' });
+  }
+
+  for (const c of recent) {
+    const time = new Date(c.checkedAt).toLocaleTimeString('en-GB', { hour12: false });
+    const state: UptimeTick['state'] = !c.isUp
+      ? 'down'
+      : c.isLatencyAnomaly
+        ? 'slow'
+        : 'up';
+    const label = state === 'down' ? 'FAIL' : state === 'slow' ? 'SLOW' : 'UP';
+    const http = c.statusCode !== null ? `HTTP ${c.statusCode}` : 'ERR';
+    ticks.push({
+      key: c._id,
+      state,
+      title: `${time} · ${label} · ${http} · ${c.latencyMs.toFixed(1)} ms`,
+    });
+  }
+
+  return ticks;
+}
+
 @Component({
   selector: 'app-overview',
-  imports: [FormsModule, DatePipe, DecimalPipe, RouterLink],
+  imports: [FormsModule, DatePipe, DecimalPipe, RouterLink, LucideAngularModule],
   templateUrl: './overview.html',
 })
 export class OverviewComponent implements OnInit {
@@ -34,7 +91,17 @@ export class OverviewComponent implements OnInit {
   private readonly realtime = inject(RealtimeService);
   private readonly destroyRef = inject(DestroyRef);
 
+  readonly refreshIcon = RefreshCw;
+  readonly plusIcon = Plus;
+  readonly searchIcon = Search;
+  readonly closeIcon = X;
+  readonly checkIcon = CheckCircle2;
+  readonly pauseIcon = Pause;
+  readonly playIcon = Play;
+  readonly trashIcon = Trash2;
+
   readonly monitors = signal<Monitor[]>([]);
+  readonly checksByMonitor = signal<Record<string, CheckResult[]>>({});
   readonly openIncidents = signal(0);
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
@@ -43,8 +110,11 @@ export class OverviewComponent implements OnInit {
   readonly formError = signal<string | null>(null);
   readonly busyId = signal<string | null>(null);
 
+  readonly searchQuery = signal('');
+  readonly statusFilter = signal<MonitorFilterMode>('ALL');
+
   formName = '';
-  formUrl = 'http://127.0.0.1:4000/healthy';
+  formUrl = 'http://127.0.0.1:3000/demo/healthy';
   formMethod: HttpMethod = 'GET';
   formExpectedStatus = 200;
   formIntervalSec = 15;
@@ -56,6 +126,10 @@ export class OverviewComponent implements OnInit {
 
   readonly activeCount = computed(
     () => this.monitors().filter((m) => m.isActive).length
+  );
+
+  readonly pausedCount = computed(
+    () => this.monitors().filter((m) => !m.isActive).length
   );
 
   readonly upCount = computed(
@@ -76,6 +150,29 @@ export class OverviewComponent implements OnInit {
     if (vals.length === 0) return null;
     return vals.reduce((acc, v) => acc + v, 0) / vals.length;
   });
+
+  readonly filteredMonitors = computed(() => {
+    const mode = this.statusFilter();
+    const q = this.searchQuery().trim().toLowerCase();
+
+    return this.monitors().filter((m) => {
+      if (mode === 'ACTIVE' && !m.isActive) return false;
+      if (mode === 'PAUSED' && m.isActive) return false;
+      if (!q) return true;
+      return (
+        m.name.toLowerCase().includes(q) ||
+        m.url.toLowerCase().includes(q) ||
+        m.method.toLowerCase().includes(q)
+      );
+    });
+  });
+
+  @HostListener('document:keydown.escape')
+  onEscapeKey(): void {
+    if (this.formOpen()) {
+      this.formOpen.set(false);
+    }
+  }
 
   ngOnInit(): void {
     this.loadData();
@@ -98,6 +195,25 @@ export class OverviewComponent implements OnInit {
               : m
           )
         );
+
+        const nextCheck: CheckResult = {
+          _id: `live-${Date.now()}-${Math.random()}`,
+          monitorId: evt.monitorId,
+          statusCode: evt.statusCode,
+          latencyMs: evt.latencyMs,
+          isUp: evt.isUp,
+          isLatencyAnomaly: evt.isLatencyAnomaly,
+          errorReason: evt.errorReason,
+          checkedAt: evt.checkedAt,
+        };
+
+        this.checksByMonitor.update((map) => {
+          const prev = map[evt.monitorId] ?? [];
+          return {
+            ...map,
+            [evt.monitorId]: [nextCheck, ...prev].slice(0, TICK_COUNT),
+          };
+        });
       });
 
     this.realtime.incidentUpdated$
@@ -119,12 +235,42 @@ export class OverviewComponent implements OnInit {
         this.monitors.set(monitors);
         this.openIncidents.set(incidents.length);
         this.loading.set(false);
+        this.loadRecentChecks(monitors);
       },
       error: (err) => {
         this.error.set(extractError(err, 'Failed to load dashboard data from backend.'));
         this.loading.set(false);
       },
     });
+  }
+
+  private loadRecentChecks(monitors: Monitor[]): void {
+    if (monitors.length === 0) {
+      this.checksByMonitor.set({});
+      return;
+    }
+
+    const calls = monitors.reduce<Record<string, ReturnType<ApiService['getMonitorChecks']>>>(
+      (acc, m) => {
+        acc[m._id] = this.api.getMonitorChecks(m._id, TICK_COUNT).pipe(
+          catchError(() => of([] as CheckResult[]))
+        );
+        return acc;
+      },
+      {}
+    );
+
+    forkJoin(calls)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (result) => {
+          this.checksByMonitor.set(result);
+        },
+      });
+  }
+
+  uptimeTicks(monitorId: string): UptimeTick[] {
+    return buildTicks(this.checksByMonitor()[monitorId] ?? []);
   }
 
   refreshOpenIncidents(): void {
@@ -136,17 +282,26 @@ export class OverviewComponent implements OnInit {
   applyPreset(kind: 'healthy' | 'flaky' | 'slow'): void {
     if (kind === 'healthy') {
       this.formName = 'Demo Healthy API';
-      this.formUrl = 'http://127.0.0.1:4000/healthy';
+      this.formUrl = 'http://127.0.0.1:3000/demo/healthy';
       this.formIntervalSec = 15;
     } else if (kind === 'flaky') {
       this.formName = 'Demo Flaky API';
-      this.formUrl = 'http://127.0.0.1:4000/flaky';
+      this.formUrl = 'http://127.0.0.1:3000/demo/flaky';
       this.formIntervalSec = 15;
     } else {
       this.formName = 'Demo Slow API';
-      this.formUrl = 'http://127.0.0.1:4000/slow';
+      this.formUrl = 'http://127.0.0.1:3000/demo/slow';
       this.formIntervalSec = 15;
     }
+  }
+
+  openDrawer(): void {
+    this.formError.set(null);
+    this.formOpen.set(true);
+  }
+
+  closeDrawer(): void {
+    this.formOpen.set(false);
   }
 
   createMonitor(): void {
@@ -175,6 +330,7 @@ export class OverviewComponent implements OnInit {
       .subscribe({
         next: (created) => {
           this.monitors.update((list) => [created, ...list]);
+          this.checksByMonitor.update((map) => ({ ...map, [created._id]: [] }));
           this.formName = '';
           this.formOpen.set(false);
           this.submitting.set(false);
@@ -222,6 +378,11 @@ export class OverviewComponent implements OnInit {
     this.api.deleteMonitor(monitor._id).subscribe({
       next: () => {
         this.monitors.update((list) => list.filter((m) => m._id !== monitor._id));
+        this.checksByMonitor.update((map) => {
+          const next = { ...map };
+          delete next[monitor._id];
+          return next;
+        });
         this.refreshOpenIncidents();
         this.busyId.set(null);
       },

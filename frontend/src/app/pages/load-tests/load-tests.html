@@ -1,69 +1,141 @@
 <header class="page-header">
   <div>
     <h1 class="page-title">Load Testing (k6)</h1>
-    <p class="page-subtitle">Run containerized k6 benchmarks and compare Avg, p50, p95, and p99 latency</p>
+    <p class="page-subtitle">Containerized k6 benchmarks and latency percentile comparison</p>
   </div>
   <div class="header-actions">
-    <button class="btn" type="button" (click)="refreshRuns()">Refresh</button>
+    <button class="btn" type="button" (click)="refreshRuns()">
+      <lucide-icon [img]="refreshIcon" [size]="14" [strokeWidth]="1.75"></lucide-icon>
+      <span>Refresh</span>
+    </button>
   </div>
 </header>
 
-<section class="panel">
-  <div class="panel-header">
-    <h2 class="panel-title">Run New Load Test</h2>
-  </div>
-  <div class="panel-body">
-    <div class="preset-row">
-      <span>Quick demo target:</span>
-      <button class="btn btn-sm" type="button" (click)="applyPreset('healthy')">/healthy</button>
-      <button class="btn btn-sm" type="button" (click)="applyPreset('slow')">/slow</button>
-      <button class="btn btn-sm" type="button" (click)="applyPreset('flaky')">/flaky</button>
+<section class="launcher-card">
+  @if (formError()) {
+    <div class="error-banner">{{ formError() }}</div>
+  }
+
+  <form (ngSubmit)="launchTest()">
+    <div class="launcher-row">
+      <div class="launcher-item">
+        <span class="launcher-label">Presets</span>
+        <div class="preset-group">
+          <button
+            class="preset-pill"
+            [class.active]="isPresetActive('healthy')"
+            type="button"
+            (click)="applyPreset('healthy')"
+          >
+            /healthy
+          </button>
+          <button
+            class="preset-pill"
+            [class.active]="isPresetActive('slow')"
+            type="button"
+            (click)="applyPreset('slow')"
+          >
+            /slow
+          </button>
+          <button
+            class="preset-pill"
+            [class.active]="isPresetActive('flaky')"
+            type="button"
+            (click)="applyPreset('flaky')"
+          >
+            /flaky
+          </button>
+        </div>
+      </div>
+
+      <div class="launcher-item">
+        <label class="launcher-label" for="ltMonitor">Monitor</label>
+        <select
+          id="ltMonitor"
+          class="launcher-select"
+          name="selectedMonitorId"
+          [(ngModel)]="selectedMonitorId"
+          (ngModelChange)="onMonitorChange($event)"
+        >
+          <option value="">Custom URL</option>
+          @for (m of monitors(); track m._id) {
+            <option [value]="m._id">{{ m.name }}</option>
+          }
+        </select>
+      </div>
+
+      <div class="launcher-item grow">
+        <label class="launcher-label" for="ltUrl">Target URL</label>
+        <input
+          id="ltUrl"
+          class="launcher-input launcher-url mono"
+          name="targetUrl"
+          [(ngModel)]="targetUrl"
+          [disabled]="selectedMonitorId !== ''"
+          placeholder="http://127.0.0.1:3000/demo/healthy"
+          required
+        />
+      </div>
+
+      <div class="launcher-item">
+        <label class="launcher-label" for="ltVus">VUs</label>
+        <input
+          id="ltVus"
+          class="launcher-input launcher-num mono"
+          name="vus"
+          type="number"
+          min="1"
+          max="100"
+          [(ngModel)]="vus"
+        />
+      </div>
+
+      <div class="launcher-item">
+        <label class="launcher-label" for="ltDur">Duration (s)</label>
+        <input
+          id="ltDur"
+          class="launcher-input launcher-num mono"
+          name="durationSec"
+          type="number"
+          min="5"
+          max="60"
+          [(ngModel)]="durationSec"
+        />
+      </div>
+
+      <button class="btn btn-primary" type="submit" [disabled]="submitting()">
+        {{ submitting() ? 'Launching...' : 'Run k6 Test' }}
+      </button>
     </div>
 
-    @if (formError()) {
-      <div class="error-banner">{{ formError() }}</div>
-    }
-
-    <form (ngSubmit)="launchTest()">
-      <div class="form-grid">
-        <div class="field">
-          <label for="ltMonitor">Source Monitor (optional)</label>
-          <select id="ltMonitor" name="selectedMonitorId" [(ngModel)]="selectedMonitorId" (ngModelChange)="onMonitorChange($event)">
-            <option value="">Custom URL</option>
-            @for (m of monitors(); track m._id) {
-              <option [value]="m._id">{{ m.name }}</option>
-            }
-          </select>
-        </div>
-        <div class="field field-wide">
-          <label for="ltUrl">Target URL</label>
-          <input id="ltUrl" name="targetUrl" [(ngModel)]="targetUrl" [disabled]="selectedMonitorId !== ''" placeholder="http://127.0.0.1:4000/healthy" required />
-        </div>
-        <div class="field">
-          <label for="ltVus">Virtual Users (1 - 100)</label>
-          <input id="ltVus" name="vus" type="number" min="1" max="100" [(ngModel)]="vus" />
-        </div>
-        <div class="field">
-          <label for="ltDur">Duration (5 - 60 sec)</label>
-          <input id="ltDur" name="durationSec" type="number" min="5" max="60" [(ngModel)]="durationSec" />
-        </div>
-      </div>
-      <div class="form-footer">
-        <span style="font-size: 12px; color: var(--text-dim);">
-          Max 2 concurrent Docker k6 runs. Results arrive live via WebSocket.
-        </span>
-        <button class="btn btn-primary" type="submit" [disabled]="submitting()">
-          {{ submitting() ? 'Launching...' : 'Run k6 Test' }}
-        </button>
-      </div>
-    </form>
-  </div>
+    <div class="launcher-meta">
+      <span>Max 2 concurrent runs · Results stream live via WebSocket · SSRF protection active</span>
+      <span class="mono">{{ completedRuns().length }} completed</span>
+    </div>
+  </form>
 </section>
 
 <section class="panel">
   <div class="panel-header">
-    <h2 class="panel-title">Latency Percentile Comparison (Latest 6 Completed Runs)</h2>
-    <span style="font-size: 12px; color: var(--text-muted);">{{ completedRuns().length }} completed</span>
+    <h2 class="panel-title">Latency Percentile Comparison (ms)</h2>
+    <div class="chart-legend">
+      <span class="legend-item">
+        <span class="legend-swatch" style="background: #fafafa;"></span>
+        Avg
+      </span>
+      <span class="legend-item">
+        <span class="legend-swatch" style="background: var(--up);"></span>
+        p50
+      </span>
+      <span class="legend-item">
+        <span class="legend-swatch" style="background: var(--degraded);"></span>
+        p95
+      </span>
+      <span class="legend-item">
+        <span class="legend-swatch" style="background: var(--down);"></span>
+        p99
+      </span>
+    </div>
   </div>
   <div class="panel-body">
     @if (completedRuns().length === 0) {
@@ -83,7 +155,7 @@
 <section class="panel">
   <div class="panel-header">
     <h2 class="panel-title">Benchmark History</h2>
-    <span style="font-size: 12px; color: var(--text-muted);">{{ runs().length }} total</span>
+    <span class="panel-meta">{{ runs().length }} total</span>
   </div>
   @if (loading()) {
     <div class="empty-state">Loading benchmark runs...</div>
@@ -98,7 +170,7 @@
             <th>Target</th>
             <th>Profile</th>
             <th>Reqs / RPS</th>
-            <th>Err %</th>
+            <th>Err</th>
             <th>Avg</th>
             <th>p50</th>
             <th>p95</th>
@@ -117,9 +189,12 @@
                 </span>
               </td>
               <td>
+                <div class="monitor-name mono" style="font-size: 12.5px;">{{ targetTitle(r.targetUrl) }}</div>
                 <div class="monitor-url">{{ r.targetUrl }}</div>
                 @if (r.errorMessage) {
-                  <div style="font-size: 11px; color: #fda4af; margin-top: 2px;">{{ r.errorMessage }}</div>
+                  <div style="font-size: 11px; color: var(--down); margin-top: 2px;">
+                    {{ r.errorMessage }}
+                  </div>
                 }
               </td>
               <td class="mono">{{ r.vus }}u / {{ r.durationSec }}s</td>
@@ -132,7 +207,7 @@
               </td>
               <td class="mono">
                 @if (r.metrics) {
-                  <span [style.color]="r.metrics.errorRate > 0 ? 'var(--down)' : 'var(--up)'">
+                  <span [style.color]="r.metrics.errorRate > 0 ? 'var(--down)' : 'var(--text-secondary)'">
                     {{ r.metrics.errorRate | number: '1.0-2' }}%
                   </span>
                 } @else {
@@ -141,17 +216,25 @@
               </td>
               <td class="mono">{{ r.metrics ? (r.metrics.avgMs | number: '1.0-2') + ' ms' : '--' }}</td>
               <td class="mono">{{ r.metrics ? (r.metrics.p50Ms | number: '1.0-2') + ' ms' : '--' }}</td>
-              <td class="mono" style="color: var(--degraded);">{{ r.metrics ? (r.metrics.p95Ms | number: '1.0-2') + ' ms' : '--' }}</td>
-              <td class="mono" style="color: var(--down);">{{ r.metrics ? (r.metrics.p99Ms | number: '1.0-2') + ' ms' : '--' }}</td>
-              <td style="color: var(--text-muted); font-size: 12px;">{{ r.startedAt | date: 'dd/MM HH:mm' }}</td>
+              <td class="mono" style="color: var(--degraded);">
+                {{ r.metrics ? (r.metrics.p95Ms | number: '1.0-2') + ' ms' : '--' }}
+              </td>
+              <td class="mono" style="color: var(--down);">
+                {{ r.metrics ? (r.metrics.p99Ms | number: '1.0-2') + ' ms' : '--' }}
+              </td>
+              <td class="mono" style="color: var(--text-dim); font-size: 12px;">
+                {{ r.startedAt | date: 'dd/MM HH:mm' }}
+              </td>
               <td>
                 <button
-                  class="btn btn-sm btn-danger"
+                  class="icon-btn danger"
                   type="button"
+                  title="Delete run"
+                  aria-label="Delete load test run"
                   [disabled]="r.status === 'RUNNING' || busyId() === r._id"
                   (click)="deleteRun(r)"
                 >
-                  Delete
+                  <lucide-icon [img]="trashIcon" [size]="14" [strokeWidth]="1.75"></lucide-icon>
                 </button>
               </td>
             </tr>

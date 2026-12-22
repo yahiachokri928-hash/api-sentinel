@@ -15,6 +15,11 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { forkJoin } from 'rxjs';
 import { Chart, registerables } from 'chart.js';
+import {
+  ChevronLeft,
+  ExternalLink,
+  LucideAngularModule,
+} from 'lucide-angular';
 import { ApiService } from '../../services/api.service';
 import { RealtimeService } from '../../services/realtime.service';
 import { CheckResult, Incident, Monitor } from '../../models/api.models';
@@ -24,7 +29,7 @@ Chart.register(...registerables);
 
 @Component({
   selector: 'app-monitor-detail',
-  imports: [DatePipe, DecimalPipe, RouterLink],
+  imports: [DatePipe, DecimalPipe, RouterLink, LucideAngularModule],
   templateUrl: './monitor-detail.html',
 })
 export class MonitorDetailComponent implements OnInit, OnDestroy {
@@ -33,6 +38,9 @@ export class MonitorDetailComponent implements OnInit, OnDestroy {
   private readonly router = inject(Router);
   private readonly realtime = inject(RealtimeService);
   private readonly destroyRef = inject(DestroyRef);
+
+  readonly backIcon = ChevronLeft;
+  readonly externalIcon = ExternalLink;
 
   private readonly latencyCanvas =
     viewChild<ElementRef<HTMLCanvasElement>>('latencyCanvas');
@@ -270,14 +278,14 @@ export class MonitorDetailComponent implements OnInit, OnDestroy {
           {
             label: 'Response Time (ms)',
             data: values,
-            borderColor: '#6366f1',
-            backgroundColor: 'rgba(99, 102, 241, 0.14)',
+            borderColor: '#10b981',
+            backgroundColor: 'rgba(16, 185, 129, 0.08)',
             pointBackgroundColor: pointColors,
             pointBorderColor: pointColors,
-            pointRadius: 4,
-            pointHoverRadius: 6,
+            pointRadius: 3.5,
+            pointHoverRadius: 5,
             borderWidth: 2,
-            tension: 0.3,
+            tension: 0.32,
             fill: true,
           },
         ],
@@ -286,20 +294,49 @@ export class MonitorDetailComponent implements OnInit, OnDestroy {
         responsive: true,
         maintainAspectRatio: false,
         animation: false,
+        interaction: {
+          mode: 'index',
+          intersect: false,
+        },
         plugins: {
           legend: {
-            labels: { color: '#cbd5e1' },
+            display: false,
+          },
+          tooltip: {
+            backgroundColor: '#141417',
+            borderColor: '#2e2e33',
+            borderWidth: 1,
+            titleColor: '#a1a1aa',
+            bodyColor: '#fafafa',
+            titleFont: { family: "'JetBrains Mono', monospace", size: 11 },
+            bodyFont: { family: "'JetBrains Mono', monospace", size: 12 },
+            padding: 10,
+            cornerRadius: 6,
+            displayColors: false,
+            callbacks: {
+              label: (ctx) => `${Number(ctx.parsed.y).toFixed(2)} ms`,
+            },
           },
         },
         scales: {
           x: {
-            ticks: { color: '#8b98ae', maxTicksLimit: 10 },
-            grid: { color: 'rgba(255, 255, 255, 0.05)' },
+            ticks: {
+              color: '#71717a',
+              maxTicksLimit: 8,
+              font: { family: "'JetBrains Mono', monospace", size: 11 },
+            },
+            grid: { display: false },
+            border: { color: '#222226' },
           },
           y: {
             beginAtZero: true,
-            ticks: { color: '#8b98ae' },
-            grid: { color: 'rgba(255, 255, 255, 0.06)' },
+            ticks: {
+              color: '#71717a',
+              font: { family: "'JetBrains Mono', monospace", size: 11 },
+              callback: (v) => `${v} ms`,
+            },
+            grid: { color: 'rgba(255, 255, 255, 0.05)' },
+            border: { display: false },
           },
         },
       },

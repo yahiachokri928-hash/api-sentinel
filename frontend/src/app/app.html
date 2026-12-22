@@ -1,26 +1,37 @@
 <div class="app-shell">
   <aside class="sidebar">
-    <div class="brand">
-      <div class="brand-mark">AS</div>
-      <div>
-        <div class="brand-title">API Sentinel</div>
-        <div class="brand-sub">Monitoring &amp; k6 Lab</div>
+    <div class="sidebar-top">
+      <div class="brand">
+        <div class="brand-mark">AS</div>
+        <div>
+          <div class="brand-title">API Sentinel</div>
+          <div class="brand-sub">Monitoring &amp; k6 Lab</div>
+        </div>
       </div>
     </div>
 
-    <nav class="nav-list">
+    <nav class="nav-list" aria-label="Main navigation">
       <a
         class="nav-link"
         routerLink="/"
         routerLinkActive="active"
         [routerLinkActiveOptions]="{ exact: true }"
       >
+        <span class="nav-icon">
+          <lucide-icon [img]="overviewIcon" [size]="15" [strokeWidth]="1.75"></lucide-icon>
+        </span>
         <span>Overview</span>
       </a>
       <a class="nav-link" routerLink="/incidents" routerLinkActive="active">
+        <span class="nav-icon">
+          <lucide-icon [img]="incidentsIcon" [size]="15" [strokeWidth]="1.75"></lucide-icon>
+        </span>
         <span>Incidents</span>
       </a>
       <a class="nav-link" routerLink="/load-tests" routerLinkActive="active">
+        <span class="nav-icon">
+          <lucide-icon [img]="loadTestingIcon" [size]="15" [strokeWidth]="1.75"></lucide-icon>
+        </span>
         <span>Load Testing</span>
       </a>
     </nav>
@@ -30,9 +41,7 @@
         <span class="ws-dot" [class.online]="realtime.connected()"></span>
         <span>{{ realtime.connected() ? 'Live Stream Active' : 'Stream Reconnecting' }}</span>
       </div>
-      <div style="margin-top: 6px; font-size: 11px; color: var(--text-dim);">
-        Backend: 127.0.0.1:5000
-      </div>
+      <div class="ws-sub">Backend: Same-origin API</div>
     </div>
   </aside>
 
@@ -42,11 +51,21 @@
 </div>
 
 @if (realtime.toast(); as notice) {
-  <div class="toast" [class]="notice.kind">
-    <div>
-      <div class="toast-title">{{ notice.title }}</div>
-      <div class="toast-msg">{{ notice.message }}</div>
+  <div class="toast" [class]="notice.kind" role="status" aria-live="polite">
+    <div class="toast-body">
+      <span class="toast-dot"></span>
+      <div>
+        <div class="toast-title">{{ notice.title }}</div>
+        <div class="toast-msg">{{ notice.message }}</div>
+      </div>
     </div>
-    <button class="toast-close" type="button" (click)="realtime.dismissToast()">x</button>
+    <button
+      class="toast-close"
+      type="button"
+      aria-label="Dismiss notification"
+      (click)="realtime.dismissToast()"
+    >
+      <lucide-icon [img]="closeIcon" [size]="14" [strokeWidth]="1.75"></lucide-icon>
+    </button>
   </div>
 }

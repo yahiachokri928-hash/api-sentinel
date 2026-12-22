@@ -1,15 +1,11 @@
 import { performance } from 'perf_hooks';
-import { Job, Worker } from 'bullmq';
-import { Types } from 'mongoose';
-import { getBullConnectionOptions } from '../config/redis';
-import { Monitor, MonitorStatus } from '../models/Monitor';
-import { CheckResult } from '../models/CheckResult';
-import { Incident } from '../models/Incident';
 import {
-  MONITOR_QUEUE_NAME,
-  MonitorJobData,
-  unscheduleMonitor,
-} from '../queues/monitorQueue';
+  checkResultStore,
+  incidentStore,
+  monitorStore,
+} from '../config/memoryStore';
+import type { MonitorStatus } from '../models/Monitor';
+import { unscheduleMonitor } from '../queues/monitorQueue';
 import { assertSafeTargetUrl, UnsafeUrlError } from '../utils/ssrfGuard';
 import { sendAlertEmail } from '../services/alertService';
 import { publishRealtimeEvent } from '../realtime/pubsub';
@@ -50,22 +46,12 @@ function buildHeaders(rawHeaders: unknown): Record<string, string> {
   return headers;
 }
 
-function calcDurationSec(startedAt: Date, resolvedAt: Date): number {
-  return Math.max(0, Math.round((resolvedAt.getTime() - startedAt.getTime()) / 1000));
+function calcDurationSec(startedAtIso: string, resolvedAt: Date): number {
+  return Math.max(0, Math.round((resolvedAt.getTime() - new Date(startedAtIso).getTime()) / 1000));
 }
 
-async function computeBaselineLatencyMs(monitorId: Types.ObjectId): Promise<number | null> {
-  const samples = await CheckResult.find(
-    {
-      monitorId,
-      isUp: true,
-      isLatencyAnomaly: false,
-    },
-    { latencyMs: 1 }
-  )
-    .sort({ checkedAt: -1 })
-    .limit(BASELINE_WINDOW)
-    .lean();
+function computeBaselineLatencyMs(monitorId: string): number | null {
+  const samples = checkResultStore.findHealthyBaselineSamples(monitorId, BASELINE_WINDOW);
 
   if (samples.length < MIN_BASELINE_SAMPLES) {
     return null;
@@ -78,7 +64,7 @@ async function computeBaselineLatencyMs(monitorId: Types.ObjectId): Promise<numb
 export async function executeMonitorCheck(
   monitorId: string
 ): Promise<CheckExecutionSummary> {
-  const monitor = await Monitor.findById(monitorId).lean();
+  const monitor = monitorStore.findById(monitorId);
 
   if (!monitor) {
     await unscheduleMonitor(monitorId);
@@ -149,14 +135,10 @@ export async function executeMonitorCheck(
     if (nextFailures >= monitor.failureThreshold) {
       nextStatus = 'DOWN';
 
-      const openDown = await Incident.findOne({
-        monitorId: monitor._id,
-        type: 'DOWN',
-        status: 'OPEN',
-      });
+      const openDown = incidentStore.findOpen(monitor._id, 'DOWN');
 
       if (!openDown) {
-        const created = await Incident.create({
+        const created = incidentStore.create({
           monitorId: monitor._id,
           type: 'DOWN',
           status: 'OPEN',
@@ -183,9 +165,9 @@ export async function executeMonitorCheck(
           payload: {
             action: 'OPENED',
             type: 'DOWN',
-            monitorId: monitor._id.toString(),
+            monitorId: monitor._id,
             monitorName: monitor.name,
-            incidentId: created._id.toString(),
+            incidentId: created._id,
             durationSec: null,
             lastError: errorReason,
             lastLatencyMs: latencyMs,
@@ -194,28 +176,26 @@ export async function executeMonitorCheck(
           },
         });
       } else {
-        openDown.failureCount = nextFailures;
-        openDown.lastError = errorReason;
-        openDown.lastLatencyMs = latencyMs;
-        await openDown.save();
+        incidentStore.update(openDown._id, {
+          failureCount: nextFailures,
+          lastError: errorReason,
+          lastLatencyMs: latencyMs,
+        });
       }
     }
   } else {
     nextFailures = 0;
 
-    const openDown = await Incident.findOne({
-      monitorId: monitor._id,
-      type: 'DOWN',
-      status: 'OPEN',
-    });
+    const openDown = incidentStore.findOpen(monitor._id, 'DOWN');
 
     if (openDown) {
       const durationSec = calcDurationSec(openDown.startedAt, checkedAt);
-      openDown.status = 'RESOLVED';
-      openDown.resolvedAt = checkedAt;
-      openDown.durationSec = durationSec;
-      openDown.lastAlertSentAt = checkedAt;
-      await openDown.save();
+      incidentStore.update(openDown._id, {
+        status: 'RESOLVED',
+        resolvedAt: checkedAt.toISOString(),
+        durationSec,
+        lastAlertSentAt: checkedAt.toISOString(),
+      });
 
       incidentEvent = 'RESOLVED_DOWN';
       await sendAlertEmail({
@@ -233,9 +213,9 @@ export async function executeMonitorCheck(
         payload: {
           action: 'RESOLVED',
           type: 'DOWN',
-          monitorId: monitor._id.toString(),
+          monitorId: monitor._id,
           monitorName: monitor.name,
-          incidentId: openDown._id.toString(),
+          incidentId: openDown._id,
           durationSec,
           lastError: openDown.lastError,
           lastLatencyMs: latencyMs,
@@ -245,7 +225,7 @@ export async function executeMonitorCheck(
       });
     }
 
-    baselineLatencyMs = await computeBaselineLatencyMs(monitor._id);
+    baselineLatencyMs = computeBaselineLatencyMs(monitor._id);
     if (baselineLatencyMs !== null) {
       const thresholdMs = Math.max(
         baselineLatencyMs * monitor.latencyMultiplier,
@@ -256,11 +236,7 @@ export async function executeMonitorCheck(
       }
     }
 
-    const openLatency = await Incident.findOne({
-      monitorId: monitor._id,
-      type: 'HIGH_LATENCY',
-      status: 'OPEN',
-    });
+    const openLatency = incidentStore.findOpen(monitor._id, 'HIGH_LATENCY');
 
     if (isLatencyAnomaly) {
       nextLatencySpikes = monitor.consecutiveLatencySpikes + 1;
@@ -270,7 +246,7 @@ export async function executeMonitorCheck(
 
         if (!openLatency) {
           const message = `Latency ${latencyMs}ms exceeded baseline ${baselineLatencyMs}ms`;
-          const created = await Incident.create({
+          const created = incidentStore.create({
             monitorId: monitor._id,
             type: 'HIGH_LATENCY',
             status: 'OPEN',
@@ -298,9 +274,9 @@ export async function executeMonitorCheck(
             payload: {
               action: 'OPENED',
               type: 'HIGH_LATENCY',
-              monitorId: monitor._id.toString(),
+              monitorId: monitor._id,
               monitorName: monitor.name,
-              incidentId: created._id.toString(),
+              incidentId: created._id,
               durationSec: null,
               lastError: message,
               lastLatencyMs: latencyMs,
@@ -309,11 +285,12 @@ export async function executeMonitorCheck(
             },
           });
         } else {
-          openLatency.failureCount = nextLatencySpikes;
-          openLatency.lastLatencyMs = latencyMs;
-          openLatency.baselineLatencyMs = baselineLatencyMs;
-          openLatency.lastError = `Latency ${latencyMs}ms exceeded baseline ${baselineLatencyMs}ms`;
-          await openLatency.save();
+          incidentStore.update(openLatency._id, {
+            failureCount: nextLatencySpikes,
+            lastLatencyMs: latencyMs,
+            baselineLatencyMs,
+            lastError: `Latency ${latencyMs}ms exceeded baseline ${baselineLatencyMs}ms`,
+          });
         }
       } else {
         nextStatus = openLatency ? 'DEGRADED' : 'UP';
@@ -324,12 +301,13 @@ export async function executeMonitorCheck(
 
       if (openLatency) {
         const durationSec = calcDurationSec(openLatency.startedAt, checkedAt);
-        openLatency.status = 'RESOLVED';
-        openLatency.resolvedAt = checkedAt;
-        openLatency.durationSec = durationSec;
-        openLatency.lastLatencyMs = latencyMs;
-        openLatency.lastAlertSentAt = checkedAt;
-        await openLatency.save();
+        incidentStore.update(openLatency._id, {
+          status: 'RESOLVED',
+          resolvedAt: checkedAt.toISOString(),
+          durationSec,
+          lastLatencyMs: latencyMs,
+          lastAlertSentAt: checkedAt.toISOString(),
+        });
 
         incidentEvent = 'RESOLVED_HIGH_LATENCY';
         await sendAlertEmail({
@@ -348,9 +326,9 @@ export async function executeMonitorCheck(
           payload: {
             action: 'RESOLVED',
             type: 'HIGH_LATENCY',
-            monitorId: monitor._id.toString(),
+            monitorId: monitor._id,
             monitorName: monitor.name,
-            incidentId: openLatency._id.toString(),
+            incidentId: openLatency._id,
             durationSec,
             lastError: openLatency.lastError,
             lastLatencyMs: latencyMs,
@@ -362,7 +340,7 @@ export async function executeMonitorCheck(
     }
   }
 
-  await CheckResult.create({
+  checkResultStore.create({
     monitorId: monitor._id,
     statusCode,
     latencyMs,
@@ -372,22 +350,20 @@ export async function executeMonitorCheck(
     checkedAt,
   });
 
-  await Monitor.findByIdAndUpdate(monitor._id, {
-    $set: {
-      status: nextStatus,
-      consecutiveFailures: nextFailures,
-      consecutiveLatencySpikes: nextLatencySpikes,
-      lastCheckedAt: checkedAt,
-      lastLatencyMs: latencyMs,
-      lastStatusCode: statusCode,
-      lastError: errorReason,
-    },
+  monitorStore.update(monitor._id, {
+    status: nextStatus,
+    consecutiveFailures: nextFailures,
+    consecutiveLatencySpikes: nextLatencySpikes,
+    lastCheckedAt: checkedAt.toISOString(),
+    lastLatencyMs: latencyMs,
+    lastStatusCode: statusCode,
+    lastError: errorReason,
   });
 
   await publishRealtimeEvent({
     event: 'check:completed',
     payload: {
-      monitorId: monitor._id.toString(),
+      monitorId: monitor._id,
       monitorName: monitor.name,
       status: nextStatus,
       isUp,
@@ -408,38 +384,4 @@ export async function executeMonitorCheck(
     errorReason,
     incidentEvent,
   };
-}
-
-export function createMonitorWorker(): Worker<MonitorJobData, CheckExecutionSummary> {
-  const worker = new Worker<MonitorJobData, CheckExecutionSummary>(
-    MONITOR_QUEUE_NAME,
-    async (job: Job<MonitorJobData>) => {
-      return executeMonitorCheck(job.data.monitorId);
-    },
-    {
-      connection: getBullConnectionOptions(),
-      concurrency: 10,
-    }
-  );
-
-  worker.on('completed', (job, result) => {
-    if (result.skipped) {
-      return;
-    }
-    const label = !result.isUp
-      ? 'FAIL'
-      : result.isLatencyAnomaly
-        ? 'SLOW'
-        : 'UP';
-    const incTag = result.incidentEvent ? ` incident=${result.incidentEvent}` : '';
-    console.log(
-      `[Worker] ${label} monitor=${result.monitorId} status=${result.statusCode ?? 'ERR'} latency=${result.latencyMs}ms trigger=${job.data.trigger ?? 'scheduled'}${incTag}`
-    );
-  });
-
-  worker.on('failed', (job, err) => {
-    console.error(`[Worker] Job ${job?.id ?? 'unknown'} failed:`, err.message);
-  });
-
-  return worker;
 }

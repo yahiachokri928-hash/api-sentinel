@@ -16,6 +16,11 @@ import { ActivatedRoute } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { forkJoin } from 'rxjs';
 import { Chart, registerables } from 'chart.js';
+import {
+  LucideAngularModule,
+  RefreshCw,
+  Trash2,
+} from 'lucide-angular';
 import { ApiService } from '../../services/api.service';
 import { RealtimeService } from '../../services/realtime.service';
 import { LoadTestRun, Monitor } from '../../models/api.models';
@@ -25,7 +30,7 @@ Chart.register(...registerables);
 
 @Component({
   selector: 'app-load-tests',
-  imports: [DatePipe, DecimalPipe, FormsModule],
+  imports: [DatePipe, DecimalPipe, FormsModule, LucideAngularModule],
   templateUrl: './load-tests.html',
 })
 export class LoadTestsComponent implements OnInit, OnDestroy {
@@ -33,6 +38,9 @@ export class LoadTestsComponent implements OnInit, OnDestroy {
   private readonly route = inject(ActivatedRoute);
   private readonly realtime = inject(RealtimeService);
   private readonly destroyRef = inject(DestroyRef);
+
+  readonly refreshIcon = RefreshCw;
+  readonly trashIcon = Trash2;
 
   private readonly chartCanvasRef =
     viewChild<ElementRef<HTMLCanvasElement>>('compareCanvas');
@@ -48,7 +56,7 @@ export class LoadTestsComponent implements OnInit, OnDestroy {
   readonly formError = signal<string | null>(null);
 
   selectedMonitorId = '';
-  targetUrl = 'http://127.0.0.1:4000/healthy';
+  targetUrl = 'http://127.0.0.1:3000/demo/healthy';
   vus = 10;
   durationSec = 5;
 
@@ -117,7 +125,11 @@ export class LoadTestsComponent implements OnInit, OnDestroy {
 
   applyPreset(kind: 'healthy' | 'slow' | 'flaky'): void {
     this.selectedMonitorId = '';
-    this.targetUrl = `http://127.0.0.1:4000/${kind}`;
+    this.targetUrl = `http://127.0.0.1:3000/demo/${kind}`;
+  }
+
+  isPresetActive(kind: 'healthy' | 'slow' | 'flaky'): boolean {
+    return !this.selectedMonitorId && this.targetUrl === `http://127.0.0.1:3000/demo/${kind}`;
   }
 
   launchTest(): void {
@@ -173,6 +185,15 @@ export class LoadTestsComponent implements OnInit, OnDestroy {
     return 'badge badge-info';
   }
 
+  targetTitle(url: string): string {
+    try {
+      const u = new URL(url);
+      return `GET ${u.pathname === '/' ? u.host : u.pathname}`;
+    } catch {
+      return `GET ${url.slice(0, 24)}`;
+    }
+  }
+
   shortLabel(run: LoadTestRun): string {
     try {
       const u = new URL(run.targetUrl);
@@ -209,10 +230,38 @@ export class LoadTestsComponent implements OnInit, OnDestroy {
       data: {
         labels,
         datasets: [
-          { label: 'Avg (ms)', data: avgData, backgroundColor: '#6366f1', borderRadius: 4 },
-          { label: 'p50 (ms)', data: p50Data, backgroundColor: '#10b981', borderRadius: 4 },
-          { label: 'p95 (ms)', data: p95Data, backgroundColor: '#f59e0b', borderRadius: 4 },
-          { label: 'p99 (ms)', data: p99Data, backgroundColor: '#f43f5e', borderRadius: 4 },
+          {
+            label: 'Avg',
+            data: avgData,
+            backgroundColor: '#fafafa',
+            borderRadius: 2,
+            barPercentage: 0.9,
+            categoryPercentage: 0.56,
+          },
+          {
+            label: 'p50',
+            data: p50Data,
+            backgroundColor: '#10b981',
+            borderRadius: 2,
+            barPercentage: 0.9,
+            categoryPercentage: 0.56,
+          },
+          {
+            label: 'p95',
+            data: p95Data,
+            backgroundColor: '#f59e0b',
+            borderRadius: 2,
+            barPercentage: 0.9,
+            categoryPercentage: 0.56,
+          },
+          {
+            label: 'p99',
+            data: p99Data,
+            backgroundColor: '#f43f5e',
+            borderRadius: 2,
+            barPercentage: 0.9,
+            categoryPercentage: 0.56,
+          },
         ],
       },
       options: {
@@ -221,18 +270,40 @@ export class LoadTestsComponent implements OnInit, OnDestroy {
         animation: false,
         plugins: {
           legend: {
-            labels: { color: '#cbd5e1' },
+            display: false,
+          },
+          tooltip: {
+            backgroundColor: '#141417',
+            borderColor: '#2e2e33',
+            borderWidth: 1,
+            titleColor: '#a1a1aa',
+            bodyColor: '#fafafa',
+            titleFont: { family: "'JetBrains Mono', monospace", size: 11 },
+            bodyFont: { family: "'JetBrains Mono', monospace", size: 12 },
+            padding: 10,
+            cornerRadius: 6,
+            callbacks: {
+              label: (ctx) => `${ctx.dataset.label}: ${Number(ctx.parsed.y).toFixed(2)} ms`,
+            },
           },
         },
         scales: {
           x: {
-            ticks: { color: '#8b98ae' },
-            grid: { color: 'rgba(255, 255, 255, 0.04)' },
+            ticks: {
+              color: '#71717a',
+              font: { family: "'JetBrains Mono', monospace", size: 11 },
+            },
+            grid: { display: false },
+            border: { color: '#222226' },
           },
           y: {
             beginAtZero: true,
-            ticks: { color: '#8b98ae' },
-            grid: { color: 'rgba(255, 255, 255, 0.06)' },
+            ticks: {
+              color: '#71717a',
+              font: { family: "'JetBrains Mono', monospace", size: 11 },
+            },
+            grid: { color: 'rgba(255, 255, 255, 0.05)' },
+            border: { display: false },
           },
         },
       },

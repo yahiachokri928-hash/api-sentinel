@@ -1,5 +1,3 @@
-import { Schema, model, Types } from 'mongoose';
-
 export type LoadTestStatus = 'RUNNING' | 'COMPLETED' | 'FAILED';
 
 export interface ILoadTestMetrics {
@@ -15,7 +13,7 @@ export interface ILoadTestMetrics {
 }
 
 export interface ILoadTestRun {
-  monitorId: Types.ObjectId | null;
+  monitorId: string | null;
   targetUrl: string;
   vus: number;
   durationSec: number;
@@ -25,37 +23,3 @@ export interface ILoadTestRun {
   metrics: ILoadTestMetrics | null;
   errorMessage: string | null;
 }
-
-const loadTestMetricsSchema = new Schema<ILoadTestMetrics>(
-  {
-    totalRequests: { type: Number, required: true },
-    rps: { type: Number, required: true },
-    errorRate: { type: Number, required: true },
-    avgMs: { type: Number, required: true },
-    minMs: { type: Number, required: true },
-    maxMs: { type: Number, required: true },
-    p50Ms: { type: Number, required: true },
-    p95Ms: { type: Number, required: true },
-    p99Ms: { type: Number, required: true },
-  },
-  { _id: false }
-);
-
-const loadTestRunSchema = new Schema<ILoadTestRun>(
-  {
-    monitorId: { type: Schema.Types.ObjectId, ref: 'Monitor', default: null },
-    targetUrl: { type: String, required: true, trim: true },
-    vus: { type: Number, required: true, min: 1, max: 200 },
-    durationSec: { type: Number, required: true, min: 5, max: 120 },
-    status: { type: String, enum: ['RUNNING', 'COMPLETED', 'FAILED'], default: 'RUNNING' },
-    startedAt: { type: Date, default: Date.now },
-    completedAt: { type: Date, default: null },
-    metrics: { type: loadTestMetricsSchema, default: null },
-    errorMessage: { type: String, default: null },
-  },
-  { timestamps: true }
-);
-
-loadTestRunSchema.index({ startedAt: -1 });
-
-export const LoadTestRun = model<ILoadTestRun>('LoadTestRun', loadTestRunSchema);

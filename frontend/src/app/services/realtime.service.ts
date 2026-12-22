@@ -23,7 +23,7 @@ export class RealtimeService implements OnDestroy {
   readonly k6Finished$ = new Subject<K6FinishedEvent>();
 
   constructor() {
-    this.socket = io(API_BASE_URL, {
+    this.socket = io(API_BASE_URL || window.location.origin, {
       transports: ['websocket', 'polling'],
       reconnection: true,
     });

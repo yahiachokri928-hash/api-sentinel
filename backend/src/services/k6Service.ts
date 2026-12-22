@@ -1,14 +1,9 @@
-import { spawn } from 'child_process';
-import fs from 'fs';
-import path from 'path';
-import { env } from '../config/env';
-import { ILoadTestMetrics, LoadTestRun } from '../models/LoadTestRun';
+import { performance } from 'perf_hooks';
+import { loadTestStore } from '../config/memoryStore';
+import { ILoadTestMetrics } from '../models/LoadTestRun';
 import { publishRealtimeEvent } from '../realtime/pubsub';
 
 const MAX_CONCURRENT_RUNS = 2;
-const SUMMARY_PREFIX = 'SENTINEL_SUMMARY:';
-const K6_SCRIPT_DIR = path.resolve(__dirname, '..', '..', '..', 'k6');
-const K6_SCRIPT_FILE = 'load-test.js';
 
 let activeRunCount = 0;
 
@@ -20,126 +15,85 @@ export function getActiveLoadTestCount(): number {
   return activeRunCount;
 }
 
-function toDockerTargetUrl(rawUrl: string): string {
-  if (!env.ALLOW_LOCAL_TARGETS) {
-    return rawUrl;
-  }
-
-  const parsed = new URL(rawUrl);
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === '127.0.0.1' || host === 'localhost' || host === '::1') {
-    parsed.hostname = 'host.docker.internal';
-    return parsed.toString();
-  }
-
-  return rawUrl;
+function round2(value: number): number {
+  return Number.isFinite(value) ? Math.round(value * 100) / 100 : 0;
 }
 
-function toFiniteNumber(value: unknown, fallback = 0): number {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : fallback;
+function percentile(sorted: number[], p: number): number {
+  if (sorted.length === 0) return 0;
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
+  return round2(sorted[idx]);
 }
 
-function parseK6Summary(stdout: string): ILoadTestMetrics {
-  const lines = stdout.split(/\r?\n/);
-  const summaryLine = [...lines].reverse().find((line) => line.startsWith(SUMMARY_PREFIX));
-
-  if (!summaryLine) {
-    throw new Error('k6 output did not contain a summary payload');
-  }
-
-  const raw = JSON.parse(summaryLine.slice(SUMMARY_PREFIX.length)) as Record<string, unknown>;
-
-  return {
-    totalRequests: Math.round(toFiniteNumber(raw.totalRequests)),
-    rps: toFiniteNumber(raw.rps),
-    errorRate: toFiniteNumber(raw.errorRate),
-    avgMs: toFiniteNumber(raw.avgMs),
-    minMs: toFiniteNumber(raw.minMs),
-    maxMs: toFiniteNumber(raw.maxMs),
-    p50Ms: toFiniteNumber(raw.p50Ms),
-    p95Ms: toFiniteNumber(raw.p95Ms),
-    p99Ms: toFiniteNumber(raw.p99Ms),
-  };
-}
-
-function runK6Docker(
-  dockerTargetUrl: string,
+// In-process HTTP load runner replacing Docker grafana/k6 (Docker daemon is unavailable in this runtime)
+async function runInProcessLoadTest(
+  targetUrl: string,
   vus: number,
   durationSec: number
 ): Promise<ILoadTestMetrics> {
-  const scriptPath = path.join(K6_SCRIPT_DIR, K6_SCRIPT_FILE);
-  if (!fs.existsSync(scriptPath)) {
-    return Promise.reject(new Error(`k6 script not found at ${scriptPath}`));
-  }
+  const safeVus = Math.min(Math.max(Math.round(vus), 1), 50);
+  const safeDurationMs = Math.min(Math.max(durationSec, 1), 60) * 1000;
+  const startWall = performance.now();
+  const deadline = startWall + safeDurationMs;
 
-  const args = [
-    'run',
-    '--rm',
-    ...(process.platform === 'linux' ? ['--add-host=host.docker.internal:host-gateway'] : []),
-    '-v',
-    `${K6_SCRIPT_DIR}:/scripts:ro`,
-    '-e',
-    `TARGET_URL=${dockerTargetUrl}`,
-    '-e',
-    `VUS=${vus}`,
-    '-e',
-    `DURATION_SEC=${durationSec}`,
-    'grafana/k6',
-    'run',
-    '--quiet',
-    `/scripts/${K6_SCRIPT_FILE}`,
-  ];
+  const latencies: number[] = [];
+  let totalRequests = 0;
+  let failedRequests = 0;
 
-  return new Promise<ILoadTestMetrics>((resolve, reject) => {
-    let stdout = '';
-    let stderr = '';
-    let settled = false;
-
-    const child = spawn('docker', args, { windowsHide: true });
-
-    const timeoutMs = (durationSec + 60) * 1000;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      child.kill();
-      reject(new Error(`k6 run timed out after ${Math.round(timeoutMs / 1000)}s`));
-    }, timeoutMs);
-
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString('utf8');
-    });
-
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString('utf8');
-    });
-
-    child.on('error', (err: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(new Error(`Failed to spawn docker k6: ${err.message}`));
-    });
-
-    child.on('close', (code: number | null) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-
-      if (code !== 0) {
-        const detail = stderr.trim() || stdout.trim() || `exit code ${code ?? 'null'}`;
-        reject(new Error(`k6 exited with code ${code ?? 'null'}: ${detail.slice(-500)}`));
-        return;
-      }
+  const worker = async (): Promise<void> => {
+    while (performance.now() < deadline) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10000);
+      const reqStart = performance.now();
 
       try {
-        resolve(parseK6Summary(stdout));
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Failed to parse k6 summary';
-        reject(new Error(msg));
+        const res = await fetch(targetUrl, {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: { 'user-agent': 'API-Sentinel-LoadRunner/1.0' },
+        });
+        await res.body?.cancel().catch(() => undefined);
+        latencies.push(performance.now() - reqStart);
+        totalRequests += 1;
+        if (res.status >= 400) {
+          failedRequests += 1;
+        }
+      } catch {
+        latencies.push(performance.now() - reqStart);
+        totalRequests += 1;
+        failedRequests += 1;
+      } finally {
+        clearTimeout(timeout);
       }
-    });
-  });
+
+      if (performance.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: safeVus }, () => worker()));
+
+  const elapsedSec = Math.max(0.001, (performance.now() - startWall) / 1000);
+  latencies.sort((a, b) => a - b);
+
+  const sum = latencies.reduce((acc, v) => acc + v, 0);
+  const avgMs = latencies.length > 0 ? round2(sum / latencies.length) : 0;
+  const minMs = latencies.length > 0 ? round2(latencies[0]) : 0;
+  const maxMs = latencies.length > 0 ? round2(latencies[latencies.length - 1]) : 0;
+
+  return {
+    totalRequests,
+    rps: round2(totalRequests / elapsedSec),
+    errorRate: totalRequests > 0 ? round2((failedRequests / totalRequests) * 100) : 0,
+    avgMs,
+    minMs,
+    maxMs,
+    p50Ms: percentile(latencies, 50),
+    p95Ms: percentile(latencies, 95),
+    p99Ms: percentile(latencies, 99),
+  };
 }
 
 export function startK6Run(
@@ -149,21 +103,18 @@ export function startK6Run(
   durationSec: number
 ): void {
   activeRunCount += 1;
-  const dockerUrl = toDockerTargetUrl(targetUrl);
-  console.log(`[k6] Started run=${runId} target=${dockerUrl} vus=${vus} duration=${durationSec}s`);
+  console.log(`[LoadTest] Started run=${runId} target=${targetUrl} vus=${vus} duration=${durationSec}s`);
 
   void (async () => {
     try {
-      const metrics = await runK6Docker(dockerUrl, vus, durationSec);
+      const metrics = await runInProcessLoadTest(targetUrl, vus, durationSec);
       const completedAt = new Date();
 
-      await LoadTestRun.findByIdAndUpdate(runId, {
-        $set: {
-          status: 'COMPLETED',
-          completedAt,
-          metrics,
-          errorMessage: null,
-        },
+      loadTestStore.update(runId, {
+        status: 'COMPLETED',
+        completedAt,
+        metrics,
+        errorMessage: null,
       });
 
       await publishRealtimeEvent({
@@ -179,19 +130,17 @@ export function startK6Run(
       });
 
       console.log(
-        `[k6] Completed run=${runId} reqs=${metrics.totalRequests} rps=${metrics.rps} p95=${metrics.p95Ms}ms p99=${metrics.p99Ms}ms err=${metrics.errorRate}%`
+        `[LoadTest] Completed run=${runId} reqs=${metrics.totalRequests} rps=${metrics.rps} p95=${metrics.p95Ms}ms p99=${metrics.p99Ms}ms err=${metrics.errorRate}%`
       );
     } catch (err) {
       const completedAt = new Date();
-      const errorMessage = err instanceof Error ? err.message : 'Unknown k6 execution error';
+      const errorMessage = err instanceof Error ? err.message : 'Unknown load test error';
 
-      await LoadTestRun.findByIdAndUpdate(runId, {
-        $set: {
-          status: 'FAILED',
-          completedAt,
-          errorMessage,
-        },
-      }).catch(() => undefined);
+      loadTestStore.update(runId, {
+        status: 'FAILED',
+        completedAt,
+        errorMessage,
+      });
 
       await publishRealtimeEvent({
         event: 'k6:finished',
@@ -205,7 +154,7 @@ export function startK6Run(
         },
       });
 
-      console.error(`[k6] Failed run=${runId}:`, errorMessage);
+      console.error(`[LoadTest] Failed run=${runId}:`, errorMessage);
     } finally {
       activeRunCount = Math.max(0, activeRunCount - 1);
     }

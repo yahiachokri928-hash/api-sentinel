@@ -1,19 +1,23 @@
 import { connectMongo, disconnectMongo } from './config/db';
 import { disconnectRedis } from './config/redis';
-import { closeMonitorQueue } from './queues/monitorQueue';
+import {
+  closeMonitorQueue,
+  registerMonitorCheckHandler,
+  syncMonitorSchedulers,
+} from './queues/monitorQueue';
 import { closeRealtimePublisher } from './realtime/pubsub';
-import { createMonitorWorker } from './workers/monitorWorker';
+import { executeMonitorCheck } from './workers/monitorWorker';
 
 async function bootstrap(): Promise<void> {
   await connectMongo();
-  const worker = createMonitorWorker();
+  registerMonitorCheckHandler(executeMonitorCheck);
+  await syncMonitorSchedulers();
 
-  console.log('[Worker] Listening for API monitoring jobs...');
+  console.log('[Worker] Listening for in-process API monitoring jobs...');
 
   const shutdown = async (signal: string): Promise<void> => {
     console.log(`[Worker] Received ${signal}, shutting down...`);
     try {
-      await worker.close();
       await Promise.allSettled([
         closeMonitorQueue(),
         closeRealtimePublisher(),

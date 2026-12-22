@@ -1,11 +1,11 @@
 import { Router, Request, Response } from 'express';
-import { Types } from 'mongoose';
-import { Incident } from '../models/Incident';
+import { incidentStore, isValidId } from '../config/memoryStore';
+import type { IncidentStatus, IncidentType } from '../models/Incident';
 
 export const incidentRouter = Router();
 
 incidentRouter.get('/', async (req: Request, res: Response) => {
-  const filter: Record<string, unknown> = {};
+  const filter: { status?: IncidentStatus; type?: IncidentType; monitorId?: string } = {};
 
   const status = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : '';
   if (status === 'OPEN' || status === 'RESOLVED') {
@@ -18,7 +18,7 @@ incidentRouter.get('/', async (req: Request, res: Response) => {
   }
 
   if (typeof req.query.monitorId === 'string' && req.query.monitorId.trim() !== '') {
-    if (!Types.ObjectId.isValid(req.query.monitorId)) {
+    if (!isValidId(req.query.monitorId)) {
       res.status(400).json({ error: 'Invalid monitorId filter' });
       return;
     }
@@ -30,11 +30,6 @@ incidentRouter.get('/', async (req: Request, res: Response) => {
     ? Math.min(Math.max(Math.round(rawLimit), 1), 200)
     : 50;
 
-  const incidents = await Incident.find(filter)
-    .populate('monitorId', 'name url status')
-    .sort({ startedAt: -1 })
-    .limit(limit)
-    .lean();
-
+  const incidents = incidentStore.find(filter, limit);
   res.status(200).json(incidents);
 });

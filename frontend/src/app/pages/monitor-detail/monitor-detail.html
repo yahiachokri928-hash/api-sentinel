@@ -1,4 +1,7 @@
-<a class="back-link" routerLink="/">Back to Overview</a>
+<a class="back-link" routerLink="/">
+  <lucide-icon [img]="backIcon" [size]="14" [strokeWidth]="1.75"></lucide-icon>
+  <span>Back to Overview</span>
+</a>
 
 @if (loading()) {
   <div class="panel"><div class="empty-state">Loading monitor details...</div></div>
@@ -7,65 +10,93 @@
 } @else if (monitor(); as m) {
   <header class="page-header">
     <div>
-      <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+      <div class="page-title-row">
         <h1 class="page-title">{{ m.name }}</h1>
         <span [class]="badgeClass(m)">
           <span class="badge-dot"></span>
           {{ m.isActive ? m.status : 'PAUSED' }}
         </span>
       </div>
-      <p class="page-subtitle mono">{{ m.method }} {{ m.url }} | every {{ m.intervalSec }}s | expect HTTP {{ m.expectedStatus }}</p>
+      <p class="page-subtitle mono">
+        {{ m.method }} {{ m.url }} &nbsp;|&nbsp; {{ m.intervalSec }}s &nbsp;|&nbsp; expect {{ m.expectedStatus }}
+      </p>
     </div>
     <div class="header-actions">
-      <a class="btn" [routerLink]="['/load-tests']" [queryParams]="{ monitorId: m._id }">Load Test</a>
-      <button class="btn" type="button" [disabled]="!m.isActive || busy()" (click)="runCheckNow()">Check Now</button>
+      <a class="btn" [routerLink]="['/load-tests']" [queryParams]="{ monitorId: m._id }">
+        <lucide-icon [img]="externalIcon" [size]="13" [strokeWidth]="1.75"></lucide-icon>
+        <span>Load Test</span>
+      </a>
+      <button class="btn" type="button" [disabled]="!m.isActive || busy()" (click)="runCheckNow()">
+        Check Now
+      </button>
       <button class="btn" type="button" [disabled]="busy()" (click)="toggleMonitor()">
         {{ m.isActive ? 'Pause' : 'Resume' }}
       </button>
-      <button class="btn btn-danger" type="button" [disabled]="busy()" (click)="deleteMonitor()">Delete</button>
+      <button class="btn btn-danger" type="button" [disabled]="busy()" (click)="deleteMonitor()">
+        Delete
+      </button>
     </div>
   </header>
 
   <section class="kpi-grid-3">
     <div class="kpi-card">
-      <div class="kpi-label">Uptime (last {{ checks().length }} checks)</div>
-      <div class="kpi-value" [class.up]="uptimePct() !== null && uptimePct()! >= 99" [class.down]="uptimePct() !== null && uptimePct()! < 90">
+      <div class="kpi-label">Uptime</div>
+      <div
+        class="kpi-value"
+        [class.up]="uptimePct() !== null && uptimePct()! >= 99"
+        [class.down]="uptimePct() !== null && uptimePct()! < 90"
+      >
         @if (uptimePct() !== null) {
           {{ uptimePct() | number: '1.0-1' }}%
         } @else {
           --
         }
       </div>
-      <div class="kpi-hint">Consecutive failures: {{ m.consecutiveFailures }} / {{ m.failureThreshold }}</div>
+      <div class="kpi-hint tabular">
+        Last {{ checks().length }} checks · {{ m.consecutiveFailures }} / {{ m.failureThreshold }} failures
+      </div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Avg Latency</div>
       <div class="kpi-value">
         @if (avgLatency() !== null) {
-          {{ avgLatency() | number: '1.0-2' }}<span style="font-size: 14px; color: var(--text-muted);"> ms</span>
+          {{ avgLatency() | number: '1.0-2' }}<span class="kpi-unit">ms</span>
         } @else {
           --
         }
       </div>
-      <div class="kpi-hint">Anomaly multiplier: {{ m.latencyMultiplier }}x baseline</div>
+      <div class="kpi-hint tabular">Across recent window · {{ m.latencyMultiplier }}x baseline</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">p95 Latency</div>
-      <div class="kpi-value degraded">
+      <div class="kpi-value">
         @if (p95Latency() !== null) {
-          {{ p95Latency() | number: '1.0-2' }}<span style="font-size: 14px; color: var(--text-muted);"> ms</span>
+          {{ p95Latency() | number: '1.0-2' }}<span class="kpi-unit">ms</span>
         } @else {
           --
         }
       </div>
-      <div class="kpi-hint">95th percentile from recent window</div>
+      <div class="kpi-hint">95th percentile</div>
     </div>
   </section>
 
   <section class="panel">
     <div class="panel-header">
-      <h2 class="panel-title">Live Response Time (ms)</h2>
-      <span style="font-size: 12px; color: var(--text-muted);">Green = UP | Amber = Latency Spike | Red = Fail</span>
+      <h2 class="panel-title">Response Time (ms)</h2>
+      <div class="chart-legend">
+        <span class="legend-item">
+          <span class="legend-dot" style="background: var(--up);"></span>
+          UP
+        </span>
+        <span class="legend-item">
+          <span class="legend-dot" style="background: var(--degraded);"></span>
+          SLOW
+        </span>
+        <span class="legend-item">
+          <span class="legend-dot" style="background: var(--down);"></span>
+          FAIL
+        </span>
+      </div>
     </div>
     <div class="panel-body">
       @if (checks().length === 0) {
@@ -81,7 +112,7 @@
   <section class="panel">
     <div class="panel-header">
       <h2 class="panel-title">Incidents</h2>
-      <span style="font-size: 12px; color: var(--text-muted);">{{ incidents().length }} recorded</span>
+      <span class="panel-meta">{{ incidents().length }} recorded</span>
     </div>
     @if (incidents().length === 0) {
       <div class="empty-state">No incidents recorded for this endpoint.</div>
@@ -102,12 +133,20 @@
             @for (inc of incidents(); track inc._id) {
               <tr>
                 <td>
-                  <span class="badge" [class.badge-down]="inc.type === 'DOWN'" [class.badge-degraded]="inc.type === 'HIGH_LATENCY'">
+                  <span
+                    class="badge"
+                    [class.badge-down]="inc.type === 'DOWN'"
+                    [class.badge-degraded]="inc.type === 'HIGH_LATENCY'"
+                  >
                     {{ inc.type }}
                   </span>
                 </td>
                 <td>
-                  <span class="badge" [class.badge-down]="inc.status === 'OPEN'" [class.badge-up]="inc.status === 'RESOLVED'">
+                  <span
+                    class="badge"
+                    [class.badge-down]="inc.status === 'OPEN'"
+                    [class.badge-up]="inc.status === 'RESOLVED'"
+                  >
                     {{ inc.status }}
                   </span>
                 </td>
@@ -128,7 +167,7 @@
   <section class="panel">
     <div class="panel-header">
       <h2 class="panel-title">Recent Checks</h2>
-      <span style="font-size: 12px; color: var(--text-muted);">Latest {{ checks().length }}</span>
+      <span class="panel-meta">Latest {{ checks().length }}</span>
     </div>
     @if (checks().length === 0) {
       <div class="empty-state">No checks recorded yet.</div>
@@ -150,7 +189,6 @@
                 <td class="mono" style="font-size: 12px;">{{ c.checkedAt | date: 'HH:mm:ss' }}</td>
                 <td>
                   <span [class]="checkBadgeClass(c)">
-                    <span class="badge-dot"></span>
                     {{ checkLabel(c) }}
                   </span>
                 </td>
