@@ -4,6 +4,8 @@ import cors from 'cors';
 import { env } from './config/env';
 import { connectMongo, disconnectMongo, getMongoStatus } from './config/db';
 import { disconnectRedis, redis } from './config/redis';
+import { monitorRouter } from './routes/monitors.routes';
+import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 
 const app = express();
 
@@ -30,6 +32,11 @@ app.get('/api/health', async (_req, res) => {
     timestamp: new Date().toISOString(),
   });
 });
+
+app.use('/api/monitors', monitorRouter);
+
+app.use(notFoundHandler);
+app.use(errorHandler);
 
 const server = http.createServer(app);
 
