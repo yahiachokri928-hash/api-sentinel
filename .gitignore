@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+dist/
+out-tsc/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Logs & temp
+*.log
+k6/*.json
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
