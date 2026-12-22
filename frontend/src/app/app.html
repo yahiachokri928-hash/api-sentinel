@@ -1,0 +1,52 @@
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">AS</div>
+      <div>
+        <div class="brand-title">API Sentinel</div>
+        <div class="brand-sub">Monitoring &amp; k6 Lab</div>
+      </div>
+    </div>
+
+    <nav class="nav-list">
+      <a
+        class="nav-link"
+        routerLink="/"
+        routerLinkActive="active"
+        [routerLinkActiveOptions]="{ exact: true }"
+      >
+        <span>Overview</span>
+      </a>
+      <a class="nav-link" routerLink="/incidents" routerLinkActive="active">
+        <span>Incidents</span>
+      </a>
+      <a class="nav-link" routerLink="/load-tests" routerLinkActive="active">
+        <span>Load Testing</span>
+      </a>
+    </nav>
+
+    <div class="sidebar-footer">
+      <div class="ws-indicator">
+        <span class="ws-dot" [class.online]="realtime.connected()"></span>
+        <span>{{ realtime.connected() ? 'Live Stream Active' : 'Stream Reconnecting' }}</span>
+      </div>
+      <div style="margin-top: 6px; font-size: 11px; color: var(--text-dim);">
+        Backend: 127.0.0.1:5000
+      </div>
+    </div>
+  </aside>
+
+  <main class="main-area">
+    <router-outlet />
+  </main>
+</div>
+
+@if (realtime.toast(); as notice) {
+  <div class="toast" [class]="notice.kind">
+    <div>
+      <div class="toast-title">{{ notice.title }}</div>
+      <div class="toast-msg">{{ notice.message }}</div>
+    </div>
+    <button class="toast-close" type="button" (click)="realtime.dismissToast()">x</button>
+  </div>
+}

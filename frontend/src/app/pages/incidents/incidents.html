@@ -1,0 +1,106 @@
+<header class="page-header">
+  <div>
+    <h1 class="page-title">Incidents</h1>
+    <p class="page-subtitle">Live outage log, latency anomalies, and recovery timelines</p>
+  </div>
+  <div class="header-actions">
+    <button class="btn" type="button" (click)="loadIncidents()">Refresh</button>
+  </div>
+</header>
+
+<section class="kpi-grid-3">
+  <div class="kpi-card">
+    <div class="kpi-label">Open Incidents</div>
+    <div class="kpi-value" [class.down]="openCount() > 0" [class.up]="openCount() === 0">
+      {{ openCount() }}
+    </div>
+    <div class="kpi-hint">Within current filter</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">DOWN Events</div>
+    <div class="kpi-value down">{{ downCount() }}</div>
+    <div class="kpi-hint">HTTP errors or timeouts</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">HIGH_LATENCY Events</div>
+    <div class="kpi-value degraded">{{ latencyCount() }}</div>
+    <div class="kpi-hint">Exceeded dynamic baseline</div>
+  </div>
+</section>
+
+@if (error()) {
+  <div class="error-banner">{{ error() }}</div>
+}
+
+<section class="panel">
+  <div class="panel-header">
+    <h2 class="panel-title">Incident History</h2>
+    <div class="filter-row">
+      <div class="field">
+        <select name="statusFilter" [(ngModel)]="statusFilter" (ngModelChange)="loadIncidents()">
+          <option value="">All Statuses</option>
+          <option value="OPEN">OPEN</option>
+          <option value="RESOLVED">RESOLVED</option>
+        </select>
+      </div>
+      <div class="field">
+        <select name="typeFilter" [(ngModel)]="typeFilter" (ngModelChange)="loadIncidents()">
+          <option value="">All Types</option>
+          <option value="DOWN">DOWN</option>
+          <option value="HIGH_LATENCY">HIGH_LATENCY</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  @if (loading()) {
+    <div class="empty-state">Loading incidents...</div>
+  } @else if (incidents().length === 0) {
+    <div class="empty-state">No incidents match the selected filters.</div>
+  } @else {
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Type</th>
+            <th>Status</th>
+            <th>Monitor</th>
+            <th>Started</th>
+            <th>Resolved</th>
+            <th>Duration</th>
+            <th>Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (inc of incidents(); track inc._id) {
+            <tr>
+              <td>
+                <span class="badge" [class.badge-down]="inc.type === 'DOWN'" [class.badge-degraded]="inc.type === 'HIGH_LATENCY'">
+                  {{ inc.type }}
+                </span>
+              </td>
+              <td>
+                <span class="badge" [class.badge-down]="inc.status === 'OPEN'" [class.badge-up]="inc.status === 'RESOLVED'">
+                  {{ inc.status }}
+                </span>
+              </td>
+              <td>
+                @if (monitorLink(inc); as mid) {
+                  <a class="monitor-name monitor-link" [routerLink]="['/monitors', mid]">{{ monitorName(inc) }}</a>
+                } @else {
+                  <span style="color: var(--text-dim);">{{ monitorName(inc) }}</span>
+                }
+              </td>
+              <td class="mono" style="font-size: 12px;">{{ inc.startedAt | date: 'dd/MM HH:mm:ss' }}</td>
+              <td class="mono" style="font-size: 12px;">
+                {{ inc.resolvedAt ? (inc.resolvedAt | date: 'dd/MM HH:mm:ss') : 'Ongoing' }}
+              </td>
+              <td class="mono">{{ inc.durationSec !== null ? inc.durationSec + 's' : '--' }}</td>
+              <td style="color: var(--text-muted); font-size: 12px;">{{ inc.lastError ?? '--' }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+</section>

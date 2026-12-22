@@ -1,0 +1,213 @@
+<header class="page-header">
+  <div>
+    <h1 class="page-title">Overview</h1>
+    <p class="page-subtitle">Real-time uptime monitoring, anomaly tracking, and active queues</p>
+  </div>
+  <div class="header-actions">
+    <button class="btn" type="button" (click)="loadData()">Refresh</button>
+    <button class="btn btn-primary" type="button" (click)="formOpen.set(!formOpen())">
+      {{ formOpen() ? 'Close Form' : '+ New Monitor' }}
+    </button>
+  </div>
+</header>
+
+<section class="kpi-grid">
+  <div class="kpi-card">
+    <div class="kpi-label">Total Monitors</div>
+    <div class="kpi-value">{{ totalCount() }}</div>
+    <div class="kpi-hint">{{ activeCount() }} active | {{ upCount() }} UP</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Active Incidents</div>
+    <div class="kpi-value" [class.down]="openIncidents() > 0" [class.up]="openIncidents() === 0">
+      {{ openIncidents() }}
+    </div>
+    <div class="kpi-hint">OPEN DOWN or HIGH_LATENCY</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Health Rate</div>
+    <div class="kpi-value" [class.up]="healthRate() !== null && healthRate()! >= 99">
+      @if (healthRate() !== null) {
+        {{ healthRate() | number: '1.0-1' }}%
+      } @else {
+        --
+      }
+    </div>
+    <div class="kpi-hint">Active checked monitors</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Avg Latest Latency</div>
+    <div class="kpi-value">
+      @if (avgLatency() !== null) {
+        {{ avgLatency() | number: '1.0-1' }}<span style="font-size: 14px; color: var(--text-muted);"> ms</span>
+      } @else {
+        --
+      }
+    </div>
+    <div class="kpi-hint">Across reported endpoints</div>
+  </div>
+</section>
+
+@if (formOpen()) {
+  <section class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Create Monitor</h2>
+    </div>
+    <div class="panel-body">
+      <div class="preset-row">
+        <span>Demo presets:</span>
+        <button class="btn btn-sm" type="button" (click)="applyPreset('healthy')">/healthy</button>
+        <button class="btn btn-sm" type="button" (click)="applyPreset('flaky')">/flaky</button>
+        <button class="btn btn-sm" type="button" (click)="applyPreset('slow')">/slow</button>
+      </div>
+
+      @if (formError()) {
+        <div class="error-banner">{{ formError() }}</div>
+      }
+
+      <form (ngSubmit)="createMonitor()">
+        <div class="form-grid">
+          <div class="field">
+            <label for="mName">Monitor Name</label>
+            <input id="mName" name="name" [(ngModel)]="formName" placeholder="e.g. Demo Healthy API" required />
+          </div>
+          <div class="field field-wide">
+            <label for="mUrl">Target URL</label>
+            <input id="mUrl" name="url" [(ngModel)]="formUrl" placeholder="http://127.0.0.1:4000/healthy" required />
+          </div>
+          <div class="field">
+            <label for="mMethod">Method</label>
+            <select id="mMethod" name="method" [(ngModel)]="formMethod">
+              <option value="GET">GET</option>
+              <option value="HEAD">HEAD</option>
+              <option value="POST">POST</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="mStatus">Expected HTTP</label>
+            <input id="mStatus" name="expectedStatus" type="number" [(ngModel)]="formExpectedStatus" />
+          </div>
+          <div class="field">
+            <label for="mInterval">Interval (sec, min 10)</label>
+            <input id="mInterval" name="intervalSec" type="number" [(ngModel)]="formIntervalSec" />
+          </div>
+          <div class="field">
+            <label for="mTimeout">Timeout (ms)</label>
+            <input id="mTimeout" name="timeoutMs" type="number" [(ngModel)]="formTimeoutMs" />
+          </div>
+          <div class="field">
+            <label for="mThreshold">Failure Threshold</label>
+            <input id="mThreshold" name="failureThreshold" type="number" [(ngModel)]="formFailureThreshold" />
+          </div>
+          <div class="field">
+            <label for="mMult">Latency Multiplier</label>
+            <input id="mMult" name="latencyMultiplier" type="number" step="0.5" [(ngModel)]="formLatencyMultiplier" />
+          </div>
+        </div>
+        <div class="form-footer">
+          <span style="font-size: 12px; color: var(--text-dim);">
+            SSRF protection blocks cloud metadata endpoints automatically.
+          </span>
+          <button class="btn btn-primary" type="submit" [disabled]="submitting()">
+            {{ submitting() ? 'Creating...' : 'Create & Schedule' }}
+          </button>
+        </div>
+      </form>
+    </div>
+  </section>
+}
+
+@if (error()) {
+  <div class="error-banner">{{ error() }}</div>
+}
+
+<section class="panel">
+  <div class="panel-header">
+    <h2 class="panel-title">Monitored Endpoints</h2>
+    <span style="font-size: 12px; color: var(--text-muted);">{{ totalCount() }} total</span>
+  </div>
+
+  @if (loading()) {
+    <div class="empty-state">Loading monitors...</div>
+  } @else if (monitors().length === 0) {
+    <div class="empty-state">
+      No monitors yet. Click <strong>+ New Monitor</strong> to schedule your first endpoint.
+    </div>
+  } @else {
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Status</th>
+            <th>Endpoint</th>
+            <th>HTTP</th>
+            <th>Latency</th>
+            <th>Interval</th>
+            <th>Last Check</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (m of monitors(); track m._id) {
+            <tr>
+              <td>
+                <span [class]="badgeClass(m)">
+                  <span class="badge-dot"></span>
+                  {{ badgeLabel(m) }}
+                </span>
+              </td>
+              <td>
+                <a class="monitor-name monitor-link" [routerLink]="['/monitors', m._id]">{{ m.name }}</a>
+                <div class="monitor-url">{{ m.method }} {{ m.url }}</div>
+              </td>
+              <td class="mono">{{ m.lastStatusCode ?? '--' }}</td>
+              <td class="mono">
+                @if (m.lastLatencyMs !== null) {
+                  {{ m.lastLatencyMs | number: '1.0-2' }} ms
+                } @else {
+                  --
+                }
+              </td>
+              <td class="mono">{{ m.intervalSec }}s</td>
+              <td style="color: var(--text-muted); font-size: 12px;">
+                @if (m.lastCheckedAt) {
+                  {{ m.lastCheckedAt | date: 'HH:mm:ss' }}
+                } @else {
+                  Waiting...
+                }
+              </td>
+              <td>
+                <div class="row-actions">
+                  <button
+                    class="btn btn-sm"
+                    type="button"
+                    [disabled]="!m.isActive || busyId() === m._id"
+                    (click)="runCheckNow(m)"
+                  >
+                    Check
+                  </button>
+                  <button
+                    class="btn btn-sm"
+                    type="button"
+                    [disabled]="busyId() === m._id"
+                    (click)="toggleMonitor(m)"
+                  >
+                    {{ m.isActive ? 'Pause' : 'Resume' }}
+                  </button>
+                  <button
+                    class="btn btn-sm btn-danger"
+                    type="button"
+                    [disabled]="busyId() === m._id"
+                    (click)="deleteMonitor(m)"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+</section>

@@ -1,0 +1,167 @@
+<a class="back-link" routerLink="/">Back to Overview</a>
+
+@if (loading()) {
+  <div class="panel"><div class="empty-state">Loading monitor details...</div></div>
+} @else if (error()) {
+  <div class="error-banner">{{ error() }}</div>
+} @else if (monitor(); as m) {
+  <header class="page-header">
+    <div>
+      <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+        <h1 class="page-title">{{ m.name }}</h1>
+        <span [class]="badgeClass(m)">
+          <span class="badge-dot"></span>
+          {{ m.isActive ? m.status : 'PAUSED' }}
+        </span>
+      </div>
+      <p class="page-subtitle mono">{{ m.method }} {{ m.url }} | every {{ m.intervalSec }}s | expect HTTP {{ m.expectedStatus }}</p>
+    </div>
+    <div class="header-actions">
+      <a class="btn" [routerLink]="['/load-tests']" [queryParams]="{ monitorId: m._id }">Load Test</a>
+      <button class="btn" type="button" [disabled]="!m.isActive || busy()" (click)="runCheckNow()">Check Now</button>
+      <button class="btn" type="button" [disabled]="busy()" (click)="toggleMonitor()">
+        {{ m.isActive ? 'Pause' : 'Resume' }}
+      </button>
+      <button class="btn btn-danger" type="button" [disabled]="busy()" (click)="deleteMonitor()">Delete</button>
+    </div>
+  </header>
+
+  <section class="kpi-grid-3">
+    <div class="kpi-card">
+      <div class="kpi-label">Uptime (last {{ checks().length }} checks)</div>
+      <div class="kpi-value" [class.up]="uptimePct() !== null && uptimePct()! >= 99" [class.down]="uptimePct() !== null && uptimePct()! < 90">
+        @if (uptimePct() !== null) {
+          {{ uptimePct() | number: '1.0-1' }}%
+        } @else {
+          --
+        }
+      </div>
+      <div class="kpi-hint">Consecutive failures: {{ m.consecutiveFailures }} / {{ m.failureThreshold }}</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Avg Latency</div>
+      <div class="kpi-value">
+        @if (avgLatency() !== null) {
+          {{ avgLatency() | number: '1.0-2' }}<span style="font-size: 14px; color: var(--text-muted);"> ms</span>
+        } @else {
+          --
+        }
+      </div>
+      <div class="kpi-hint">Anomaly multiplier: {{ m.latencyMultiplier }}x baseline</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">p95 Latency</div>
+      <div class="kpi-value degraded">
+        @if (p95Latency() !== null) {
+          {{ p95Latency() | number: '1.0-2' }}<span style="font-size: 14px; color: var(--text-muted);"> ms</span>
+        } @else {
+          --
+        }
+      </div>
+      <div class="kpi-hint">95th percentile from recent window</div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Live Response Time (ms)</h2>
+      <span style="font-size: 12px; color: var(--text-muted);">Green = UP | Amber = Latency Spike | Red = Fail</span>
+    </div>
+    <div class="panel-body">
+      @if (checks().length === 0) {
+        <div class="empty-state">Waiting for first check result...</div>
+      } @else {
+        <div class="chart-box">
+          <canvas #latencyCanvas></canvas>
+        </div>
+      }
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Incidents</h2>
+      <span style="font-size: 12px; color: var(--text-muted);">{{ incidents().length }} recorded</span>
+    </div>
+    @if (incidents().length === 0) {
+      <div class="empty-state">No incidents recorded for this endpoint.</div>
+    } @else {
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Type</th>
+              <th>Status</th>
+              <th>Started</th>
+              <th>Resolved</th>
+              <th>Duration</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (inc of incidents(); track inc._id) {
+              <tr>
+                <td>
+                  <span class="badge" [class.badge-down]="inc.type === 'DOWN'" [class.badge-degraded]="inc.type === 'HIGH_LATENCY'">
+                    {{ inc.type }}
+                  </span>
+                </td>
+                <td>
+                  <span class="badge" [class.badge-down]="inc.status === 'OPEN'" [class.badge-up]="inc.status === 'RESOLVED'">
+                    {{ inc.status }}
+                  </span>
+                </td>
+                <td class="mono" style="font-size: 12px;">{{ inc.startedAt | date: 'dd/MM HH:mm:ss' }}</td>
+                <td class="mono" style="font-size: 12px;">
+                  {{ inc.resolvedAt ? (inc.resolvedAt | date: 'dd/MM HH:mm:ss') : 'Ongoing' }}
+                </td>
+                <td class="mono">{{ inc.durationSec !== null ? inc.durationSec + 's' : '--' }}</td>
+                <td style="color: var(--text-muted); font-size: 12px;">{{ inc.lastError ?? '--' }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </section>
+
+  <section class="panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Recent Checks</h2>
+      <span style="font-size: 12px; color: var(--text-muted);">Latest {{ checks().length }}</span>
+    </div>
+    @if (checks().length === 0) {
+      <div class="empty-state">No checks recorded yet.</div>
+    } @else {
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Result</th>
+              <th>HTTP</th>
+              <th>Latency</th>
+              <th>Error</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (c of checks(); track c._id) {
+              <tr>
+                <td class="mono" style="font-size: 12px;">{{ c.checkedAt | date: 'HH:mm:ss' }}</td>
+                <td>
+                  <span [class]="checkBadgeClass(c)">
+                    <span class="badge-dot"></span>
+                    {{ checkLabel(c) }}
+                  </span>
+                </td>
+                <td class="mono">{{ c.statusCode ?? '--' }}</td>
+                <td class="mono">{{ c.latencyMs | number: '1.0-2' }} ms</td>
+                <td style="color: var(--text-muted); font-size: 12px;">{{ c.errorReason ?? '--' }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </section>
+}
