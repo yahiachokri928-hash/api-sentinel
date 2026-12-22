@@ -1,6 +1,20 @@
 import IORedis from 'ioredis';
 import { env } from './env';
 
+export function getBullConnectionOptions() {
+  const parsed = new URL(env.REDIS_URL);
+  const dbSegment = parsed.pathname.replace('/', '');
+
+  return {
+    host: parsed.hostname || '127.0.0.1',
+    port: parsed.port ? Number(parsed.port) : 6379,
+    ...(parsed.username ? { username: decodeURIComponent(parsed.username) } : {}),
+    ...(parsed.password ? { password: decodeURIComponent(parsed.password) } : {}),
+    ...(dbSegment ? { db: Number(dbSegment) } : {}),
+    maxRetriesPerRequest: null as null,
+  };
+}
+
 export const redis = new IORedis(env.REDIS_URL, {
   maxRetriesPerRequest: null,
 });

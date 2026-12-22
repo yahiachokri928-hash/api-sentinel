@@ -4,6 +4,7 @@ import cors from 'cors';
 import { env } from './config/env';
 import { connectMongo, disconnectMongo, getMongoStatus } from './config/db';
 import { disconnectRedis, redis } from './config/redis';
+import { closeMonitorQueue, syncMonitorSchedulers } from './queues/monitorQueue';
 import { monitorRouter } from './routes/monitors.routes';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 
@@ -43,6 +44,7 @@ const server = http.createServer(app);
 async function bootstrap(): Promise<void> {
   await connectMongo();
   await redis.ping();
+  await syncMonitorSchedulers();
 
   server.listen(env.PORT, () => {
     console.log(`[API] Listening on http://127.0.0.1:${env.PORT}`);
@@ -53,7 +55,11 @@ async function shutdown(signal: string): Promise<void> {
   console.log(`[API] Received ${signal}, shutting down...`);
   server.close(async () => {
     try {
-      await Promise.allSettled([disconnectMongo(), disconnectRedis()]);
+      await Promise.allSettled([
+        closeMonitorQueue(),
+        disconnectMongo(),
+        disconnectRedis(),
+      ]);
       process.exit(0);
     } catch (err) {
       console.error('[API] Shutdown error:', err);

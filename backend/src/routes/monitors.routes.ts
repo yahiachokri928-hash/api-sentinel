@@ -9,6 +9,11 @@ import {
   updateMonitorSchema,
 } from '../validators/monitor.validator';
 import { assertSafeTargetUrl } from '../utils/ssrfGuard';
+import {
+  scheduleMonitor,
+  triggerImmediateCheck,
+  unscheduleMonitor,
+} from '../queues/monitorQueue';
 
 export const monitorRouter = Router();
 
@@ -22,6 +27,13 @@ monitorRouter.post('/', async (req: Request, res: Response) => {
   await assertSafeTargetUrl(data.url);
 
   const monitor = await Monitor.create(data);
+  const id = monitor._id.toString();
+
+  if (monitor.isActive) {
+    await scheduleMonitor(id, monitor.intervalSec);
+    await triggerImmediateCheck(id);
+  }
+
   res.status(201).json(monitor);
 });
 
@@ -46,6 +58,26 @@ monitorRouter.get('/:id', async (req: Request, res: Response) => {
   res.status(200).json(monitor);
 });
 
+monitorRouter.get('/:id/checks', async (req: Request, res: Response) => {
+  const id = getParamId(req);
+  if (!Types.ObjectId.isValid(id)) {
+    res.status(400).json({ error: 'Invalid monitor ID' });
+    return;
+  }
+
+  const rawLimit = Number(req.query.limit);
+  const limit = Number.isFinite(rawLimit)
+    ? Math.min(Math.max(Math.round(rawLimit), 1), 200)
+    : 20;
+
+  const checks = await CheckResult.find({ monitorId: id })
+    .sort({ checkedAt: -1 })
+    .limit(limit)
+    .lean();
+
+  res.status(200).json(checks);
+});
+
 monitorRouter.patch('/:id', async (req: Request, res: Response) => {
   const id = getParamId(req);
   if (!Types.ObjectId.isValid(id)) {
@@ -68,6 +100,12 @@ monitorRouter.patch('/:id', async (req: Request, res: Response) => {
     return;
   }
 
+  if (monitor.isActive) {
+    await scheduleMonitor(id, monitor.intervalSec);
+  } else {
+    await unscheduleMonitor(id);
+  }
+
   res.status(200).json(monitor);
 });
 
@@ -88,6 +126,13 @@ monitorRouter.patch('/:id/toggle', async (req: Request, res: Response) => {
   existing.isActive = typeof body.isActive === 'boolean' ? body.isActive : !existing.isActive;
   await existing.save();
 
+  if (existing.isActive) {
+    await scheduleMonitor(id, existing.intervalSec);
+    await triggerImmediateCheck(id);
+  } else {
+    await unscheduleMonitor(id);
+  }
+
   res.status(200).json(existing);
 });
 
@@ -104,6 +149,7 @@ monitorRouter.delete('/:id', async (req: Request, res: Response) => {
     return;
   }
 
+  await unscheduleMonitor(id);
   await Promise.all([
     CheckResult.deleteMany({ monitorId: id }),
     Incident.deleteMany({ monitorId: id }),
