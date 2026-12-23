@@ -56,7 +56,7 @@ async function runInProcessLoadTest(
         await res.body?.cancel().catch(() => undefined);
         latencies.push(performance.now() - reqStart);
         totalRequests += 1;
-        if (res.status >= 400) {
+        if (res.status >= 300) {
           failedRequests += 1;
         }
       } catch {

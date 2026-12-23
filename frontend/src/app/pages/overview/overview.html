@@ -27,7 +27,9 @@
       {{ openIncidents() }}
     </div>
     <div class="kpi-hint">
-      @if (openIncidents() === 0) {
+      @if (error()) {
+        Data unavailable
+      } @else if (openIncidents() === 0) {
         All endpoints healthy
       } @else if (openIncidents() === 1) {
         1 open outage or spike
@@ -231,11 +233,13 @@
 @if (formOpen()) {
   <div class="drawer-backdrop" (click)="closeDrawer()">
     <aside
+      #monitorDrawer
       class="drawer"
       role="dialog"
       aria-modal="true"
       aria-label="Create Monitor"
       (click)="$event.stopPropagation()"
+      (keydown)="onDrawerKeydown($event)"
     >
       <div class="drawer-header">
         <div>
@@ -243,6 +247,7 @@
           <p class="drawer-sub">Schedule recurring uptime &amp; latency checks</p>
         </div>
         <button
+          #drawerCloseButton
           class="icon-btn"
           type="button"
           aria-label="Close drawer"
@@ -273,6 +278,9 @@
             placeholder="e.g. Demo Healthy API"
             required
           />
+          @if (formFieldErrors()['name']) {
+            <small class="field-error">{{ formFieldErrors()['name'] }}</small>
+          }
         </div>
 
         <div class="field">
@@ -282,9 +290,12 @@
             name="url"
             class="mono"
             [(ngModel)]="formUrl"
-            placeholder="http://127.0.0.1:3000/demo/healthy"
+            placeholder="http://127.0.0.1:5000/demo/healthy"
             required
           />
+          @if (formFieldErrors()['url']) {
+            <small class="field-error">{{ formFieldErrors()['url'] }}</small>
+          }
         </div>
 
         <div class="drawer-grid-2">
@@ -305,6 +316,9 @@
               type="number"
               [(ngModel)]="formExpectedStatus"
             />
+            @if (formFieldErrors()['expectedStatus']) {
+              <small class="field-error">{{ formFieldErrors()['expectedStatus'] }}</small>
+            }
           </div>
           <div class="field">
             <label for="mInterval">Interval (sec, min 10)</label>
@@ -315,6 +329,9 @@
               type="number"
               [(ngModel)]="formIntervalSec"
             />
+            @if (formFieldErrors()['intervalSec']) {
+              <small class="field-error">{{ formFieldErrors()['intervalSec'] }}</small>
+            }
           </div>
           <div class="field">
             <label for="mTimeout">Timeout (ms)</label>
@@ -325,6 +342,9 @@
               type="number"
               [(ngModel)]="formTimeoutMs"
             />
+            @if (formFieldErrors()['timeoutMs']) {
+              <small class="field-error">{{ formFieldErrors()['timeoutMs'] }}</small>
+            }
           </div>
           <div class="field">
             <label for="mThreshold">Failure Threshold</label>
@@ -335,6 +355,9 @@
               type="number"
               [(ngModel)]="formFailureThreshold"
             />
+            @if (formFieldErrors()['failureThreshold']) {
+              <small class="field-error">{{ formFieldErrors()['failureThreshold'] }}</small>
+            }
           </div>
           <div class="field">
             <label for="mMult">Latency Multiplier</label>
@@ -346,6 +369,11 @@
               step="0.5"
               [(ngModel)]="formLatencyMultiplier"
             />
+            @if (formFieldErrors()['latencyMultiplier']) {
+              <small class="field-error">
+                {{ formFieldErrors()['latencyMultiplier'] }}
+              </small>
+            }
           </div>
         </div>
 

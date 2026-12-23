@@ -56,7 +56,7 @@ export class LoadTestsComponent implements OnInit, OnDestroy {
   readonly formError = signal<string | null>(null);
 
   selectedMonitorId = '';
-  targetUrl = 'http://127.0.0.1:3000/demo/healthy';
+  targetUrl = 'http://127.0.0.1:5000/demo/healthy';
   vus = 10;
   durationSec = 5;
 
@@ -125,11 +125,11 @@ export class LoadTestsComponent implements OnInit, OnDestroy {
 
   applyPreset(kind: 'healthy' | 'slow' | 'flaky'): void {
     this.selectedMonitorId = '';
-    this.targetUrl = `http://127.0.0.1:3000/demo/${kind}`;
+    this.targetUrl = `http://127.0.0.1:5000/demo/${kind}`;
   }
 
   isPresetActive(kind: 'healthy' | 'slow' | 'flaky'): boolean {
-    return !this.selectedMonitorId && this.targetUrl === `http://127.0.0.1:3000/demo/${kind}`;
+    return !this.selectedMonitorId && this.targetUrl === `http://127.0.0.1:5000/demo/${kind}`;
   }
 
   launchTest(): void {

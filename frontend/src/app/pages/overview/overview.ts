@@ -1,8 +1,10 @@
 import {
   Component,
   DestroyRef,
+  ElementRef,
   HostListener,
   OnInit,
+  ViewChild,
   computed,
   inject,
   signal,
@@ -12,7 +14,7 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { catchError, forkJoin, of } from 'rxjs';
+import { catchError, finalize, forkJoin, of } from 'rxjs';
 import {
   CheckCircle2,
   LucideAngularModule,
@@ -53,6 +55,32 @@ function extractError(err: unknown, fallback: string): string {
   return fallback;
 }
 
+function extractFieldErrors(err: unknown): Record<string, string> {
+  if (!(err instanceof HttpErrorResponse)) {
+    return {};
+  }
+
+  const payload = err.error as
+    | {
+        details?: Array<{
+          path?: string | Array<string | number>;
+          message?: string;
+        }>;
+      }
+    | null;
+
+  return (payload?.details ?? []).reduce<Record<string, string>>((errors, detail) => {
+    const field =
+      typeof detail.path === 'string'
+        ? detail.path
+        : detail.path?.[0];
+    if (typeof field === 'string' && detail.message) {
+      errors[field] = detail.message;
+    }
+    return errors;
+  }, {});
+}
+
 function buildTicks(checksDesc: CheckResult[]): UptimeTick[] {
   const recent = checksDesc.slice(0, TICK_COUNT).reverse();
   const emptyCount = Math.max(0, TICK_COUNT - recent.length);
@@ -90,6 +118,11 @@ export class OverviewComponent implements OnInit {
   private readonly api = inject(ApiService);
   private readonly realtime = inject(RealtimeService);
   private readonly destroyRef = inject(DestroyRef);
+  private previouslyFocused: HTMLElement | null = null;
+
+  @ViewChild('monitorDrawer') private monitorDrawer?: ElementRef<HTMLElement>;
+  @ViewChild('drawerCloseButton')
+  private drawerCloseButton?: ElementRef<HTMLButtonElement>;
 
   readonly refreshIcon = RefreshCw;
   readonly plusIcon = Plus;
@@ -108,13 +141,14 @@ export class OverviewComponent implements OnInit {
   readonly formOpen = signal(false);
   readonly submitting = signal(false);
   readonly formError = signal<string | null>(null);
+  readonly formFieldErrors = signal<Record<string, string>>({});
   readonly busyId = signal<string | null>(null);
 
   readonly searchQuery = signal('');
   readonly statusFilter = signal<MonitorFilterMode>('ALL');
 
   formName = '';
-  formUrl = 'http://127.0.0.1:3000/demo/healthy';
+  formUrl = 'http://127.0.0.1:5000/demo/healthy';
   formMethod: HttpMethod = 'GET';
   formExpectedStatus = 200;
   formIntervalSec = 15;
@@ -170,7 +204,40 @@ export class OverviewComponent implements OnInit {
   @HostListener('document:keydown.escape')
   onEscapeKey(): void {
     if (this.formOpen()) {
-      this.formOpen.set(false);
+      this.closeDrawer();
+    }
+  }
+
+  onDrawerKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Tab') {
+      return;
+    }
+
+    const drawer = this.monitorDrawer?.nativeElement;
+    if (!drawer) {
+      return;
+    }
+
+    const focusable = Array.from(
+      drawer.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    ).filter((element) => element.offsetParent !== null);
+
+    if (focusable.length === 0) {
+      event.preventDefault();
+      return;
+    }
+
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
     }
   }
 
@@ -282,30 +349,37 @@ export class OverviewComponent implements OnInit {
   applyPreset(kind: 'healthy' | 'flaky' | 'slow'): void {
     if (kind === 'healthy') {
       this.formName = 'Demo Healthy API';
-      this.formUrl = 'http://127.0.0.1:3000/demo/healthy';
+      this.formUrl = 'http://127.0.0.1:5000/demo/healthy';
       this.formIntervalSec = 15;
     } else if (kind === 'flaky') {
       this.formName = 'Demo Flaky API';
-      this.formUrl = 'http://127.0.0.1:3000/demo/flaky';
+      this.formUrl = 'http://127.0.0.1:5000/demo/flaky';
       this.formIntervalSec = 15;
     } else {
       this.formName = 'Demo Slow API';
-      this.formUrl = 'http://127.0.0.1:3000/demo/slow';
+      this.formUrl = 'http://127.0.0.1:5000/demo/slow';
       this.formIntervalSec = 15;
     }
   }
 
   openDrawer(): void {
+    this.previouslyFocused =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     this.formError.set(null);
     this.formOpen.set(true);
+    setTimeout(() => this.drawerCloseButton?.nativeElement.focus(), 0);
   }
 
   closeDrawer(): void {
     this.formOpen.set(false);
+    queueMicrotask(() => this.previouslyFocused?.focus());
   }
 
   createMonitor(): void {
     this.formError.set(null);
+    this.formFieldErrors.set({});
     const trimmedName = this.formName.trim();
     const trimmedUrl = this.formUrl.trim();
 
@@ -327,18 +401,23 @@ export class OverviewComponent implements OnInit {
         latencyMultiplier: Number(this.formLatencyMultiplier),
         isActive: true,
       })
+      .pipe(finalize(() => this.submitting.set(false)))
       .subscribe({
         next: (created) => {
           this.monitors.update((list) => [created, ...list]);
           this.checksByMonitor.update((map) => ({ ...map, [created._id]: [] }));
           this.formName = '';
           this.formOpen.set(false);
-          this.submitting.set(false);
           this.realtime.showToast('success', 'Monitor Created', `Scheduled ${created.name}`);
         },
         error: (err) => {
-          this.formError.set(extractError(err, 'Failed to create monitor.'));
-          this.submitting.set(false);
+          const fieldErrors = extractFieldErrors(err);
+          this.formFieldErrors.set(fieldErrors);
+          this.formError.set(
+            Object.keys(fieldErrors).length > 0
+              ? null
+              : extractError(err, 'Failed to create monitor.')
+          );
         },
       });
   }

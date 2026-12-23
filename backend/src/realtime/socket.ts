@@ -1,5 +1,6 @@
 import type { Server as HttpServer } from 'http';
 import { Server as SocketIOServer } from 'socket.io';
+import { ALLOWED_ORIGINS } from '../config/security';
 import type { RealtimeMessage } from './events';
 
 let io: SocketIOServer | null = null;
@@ -7,7 +8,7 @@ let io: SocketIOServer | null = null;
 export function initSocketServer(httpServer: HttpServer): SocketIOServer {
   io = new SocketIOServer(httpServer, {
     cors: {
-      origin: '*',
+      origin: ALLOWED_ORIGINS,
       methods: ['GET', 'POST', 'PATCH', 'DELETE'],
     },
   });

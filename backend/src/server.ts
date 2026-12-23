@@ -4,6 +4,7 @@ import path from 'path';
 import express, { Request, Response } from 'express';
 import cors from 'cors';
 import { env } from './config/env';
+import { isAllowedOrigin } from './config/security';
 import { connectMongo, disconnectMongo, getMongoStatus } from './config/db';
 import { seedDemoData } from './config/memoryStore';
 import { disconnectRedis, redis } from './config/redis';
@@ -17,6 +18,8 @@ import { monitorRouter } from './routes/monitors.routes';
 import { incidentRouter } from './routes/incidents.routes';
 import { loadTestRouter } from './routes/loadTests.routes';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
+import { rateLimit } from './middleware/rateLimit';
+import { securityHeaders } from './middleware/securityHeaders';
 import {
   closeRealtimePublisher,
   closeRealtimeSubscriber,
@@ -30,8 +33,17 @@ import {
 
 const app = express();
 
-app.use(cors());
+app.use(securityHeaders);
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      callback(null, isAllowedOrigin(origin));
+    },
+  })
+);
 app.use(express.json());
+app.use('/api', rateLimit({ windowMs: 60_000, max: 120 }));
+app.use('/api/load-tests', rateLimit({ windowMs: 60_000, max: 10 }));
 
 // Embedded target-demo-api endpoints so self-monitoring and load tests work in a single process
 let flakyFail = false;
@@ -164,8 +176,8 @@ async function bootstrap(): Promise<void> {
   });
   await syncMonitorSchedulers();
 
-  server.listen(env.PORT, '0.0.0.0', () => {
-    console.log(`[API] Listening on http://0.0.0.0:${env.PORT}`);
+  server.listen(env.PORT, '127.0.0.1', () => {
+    console.log(`[API] Listening on http://127.0.0.1:${env.PORT}`);
     if (fs.existsSync(frontendDistDir)) {
       console.log(`[UI] Serving Angular dashboard from ${frontendDistDir}`);
     }
