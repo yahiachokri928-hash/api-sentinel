@@ -13,7 +13,7 @@ export const createLoadTestSchema = z
   .object({
     monitorId: z.string().trim().min(1).optional(),
     targetUrl: httpUrlSchema.optional(),
-    vus: z.coerce.number().int().min(1).max(100).default(10),
+    vus: z.coerce.number().int().min(1).max(50).default(10),
     durationSec: z.coerce.number().int().min(5).max(60).default(10),
   })
   .refine((data) => Boolean(data.monitorId || data.targetUrl), {
